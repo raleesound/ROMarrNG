@@ -569,6 +569,22 @@ jobs:
             python scripts/check_stable_image_tags.py
           fi
 
+  sync-unraid-aliases:
+    name: Sync Unraid GHCR compatibility aliases
+    needs: [image_publish, verify-stable-image-tags]
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      inputs.action == 'publish' && inputs.runner_pool == 'public' &&
+      inputs.release_tag != '' && needs.verify-stable-image-tags.result == 'success'
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/sync-unraid-legacy-ghcr.yml
+    with:
+      release_tag: ${{ inputs.release_tag }}
+    secrets:
+      GHCR_LEGACY_TOKEN: ${{ secrets.GHCR_LEGACY_TOKEN }}
+
   release:
     if: >-
       (

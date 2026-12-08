@@ -3,10 +3,10 @@ name: Sync Unraid GHCR compatibility aliases
 
 
 run-name: >-
-  ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/') &&
-      format('action:{0}:pool:{1}:tag:{2}', inputs.action || 'sync', inputs.runner_pool || 'public', github.ref_name) ||
-      github.event_name == 'workflow_dispatch' &&
-      format('action:{0}:pool:{1}', inputs.action || 'sync', inputs.runner_pool || 'public') || 'action:publish:pool:public' }}
+  ${{ github.event_name == 'workflow_dispatch' &&
+      format('action:{0}:pool:{1}', github.event.inputs.action || 'sync',
+             github.event.inputs.runner_pool || 'public') ||
+      'action:publish:pool:public' }}
 on:
   workflow_dispatch:
     inputs:
@@ -20,11 +20,16 @@ on:
         type: choice
         options: [public]
         required: true
-  workflow_run:
-    workflows:
-      - docker
-    types:
-      - completed
+  workflow_call:
+    inputs:
+      release_tag:
+        description: Release tag whose images were just published
+        type: string
+        required: false
+    secrets:
+      GHCR_LEGACY_TOKEN:
+        description: Token with write access to the legacy personal GHCR package
+        required: true
 
 permissions:
   contents: read
@@ -36,16 +41,15 @@ concurrency:
 jobs:
   sync:
     if: >-
+      github.repository == 'snapetech-org/ROMarrNG' &&
       (
-        github.event_name != 'workflow_dispatch' ||
+        github.event_name == 'workflow_call' ||
         (
+          github.event_name == 'workflow_dispatch' &&
           github.ref == 'refs/heads/main' &&
-          inputs.action == 'publish' &&
-          inputs.runner_pool == 'public'
+          github.event.inputs.action == 'publish' &&
+          github.event.inputs.runner_pool == 'public'
         )
-      ) &&
-      (
-        github.repository == 'snapetech-org/ROMarrNG' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && startsWith(github.event.workflow_run.head_branch, 'v')))
       )
     runs-on: ubuntu-24.04
     timeout-minutes: 10
