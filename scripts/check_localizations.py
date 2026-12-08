@@ -19,9 +19,22 @@ STABLE_REFERENCE = re.compile(r"ui\.[a-z0-9-]+\.[0-9a-f]{10}")
 LOCALIZATION_CALL = re.compile(
     r"\b(?:interfaceMarkup|interfaceTemplateMarkup|interfaceTitleTemplate|"
     r"toastLabel|toastMessage|confirmMessage|promptMessage|translateLabel|messageInfo)"
-    r"\(\s*(['\"`])((?:\\\\.|(?!\1).)*?)\1",
+    r"\(\s*(?:\"((?:\\.|[^\"\\])*)\"|'((?:\\.|[^'\\])*)'|`((?:\\.|[^`\\])*)`)",
     re.S,
 )
+
+
+def localization_literals(source: str) -> list[str]:
+    """Return the string literals passed to localization helpers.
+
+    Each alternative excludes its own delimiter and backslashes from the
+    repeated class, so matching stays linear and cannot backtrack
+    exponentially on unterminated or quote-heavy input.
+    """
+    return [
+        next(group for group in match.groups() if group is not None)
+        for match in LOCALIZATION_CALL.finditer(source)
+    ]
 LOCALIZATION_ATTRIBUTE = re.compile(
     r"(data-i18n(?:-key|-title|-aria-label|-placeholder|-template|-template-key|"
     r"-title-template|-title-template-key)?)=\"([^\"]+)\""
@@ -241,7 +254,7 @@ def validate() -> list[str]:
     if missing:
         errors.append(f"ui.py references unknown stable IDs: {sorted(missing)[:12]}")
     source_to_id = {message["source"]: key for key, message in messages.items()}
-    for _, literal in LOCALIZATION_CALL.findall(ui_source):
+    for literal in localization_literals(ui_source):
         literal = re.sub(r"\{\{([A-Za-z][A-Za-z0-9_]*)\}\}", r"{\1}", literal)
         if literal.startswith("ui."):
             if literal not in messages:

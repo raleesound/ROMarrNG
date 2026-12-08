@@ -172,11 +172,16 @@ def test_static_localization_helper_sources_exist_in_every_catalog():
     )
     call = re.compile(
         r"\b(?:interfaceMarkup|interfaceTemplateMarkup|toastLabel|toastMessage|"
-        r"confirmMessage|promptMessage|messageInfo)\(\s*(['\"`])((?:\\\\.|(?!\1).)*?)\1",
+        r"confirmMessage|promptMessage|messageInfo)\(\s*"
+        r"(?:\"((?:\\.|[^\"\\])*)\"|'((?:\\.|[^'\\])*)'|`((?:\\.|[^`\\])*)`)",
         re.S,
     )
     referenced = {
-        re.sub(r"\{\{([A-Za-z][A-Za-z0-9_]*)\}\}", r"{\1}", match.group(2))
+        re.sub(
+            r"\{\{([A-Za-z][A-Za-z0-9_]*)\}\}",
+            r"{\1}",
+            next(group for group in match.groups() if group is not None),
+        )
         for match in call.finditer(source)
     }
     known = set(UI_LABELS) | set(UI_SOURCE_TO_ID.values())
