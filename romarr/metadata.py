@@ -241,7 +241,7 @@ IGDB_SHELF_FIELDS = ("fields id,name,summary,first_release_date,total_rating,"
                      "platforms.name,genres.name;")
 IGDB_CATALOG_FIELDS = (
     "fields id,name,summary,first_release_date,total_rating,cover.url,"
-    "platforms.id,platforms.name,genres.name;"
+    "game_type,platforms.id,platforms.name,genres.name;"
 )
 IGDB_CATALOG_DETAIL_FIELDS = (
     "fields id,name,summary,first_release_date,total_rating,cover.url,"
@@ -512,26 +512,58 @@ def igdb_catalog_search(cfg: dict, query: str, limit: int, offset: int,
                         platform_ids: list[int] | None = None,
                         genre: str = "", release_year: int | None = None
                         ) -> tuple[list[dict], int | None]:
-    escaped = str(query).replace("\\", "\\\\").replace('"', '\\"')
-    where = [IGDB_MAIN_GAMES]
-    if platform_ids:
-        where.append("platforms = (" + ",".join(str(i) for i in platform_ids) + ")")
-    if release_year:
-        start = int(datetime.datetime(release_year, 1, 1, tzinfo=datetime.timezone.utc).timestamp())
-        end = int(datetime.datetime(release_year + 1, 1, 1, tzinfo=datetime.timezone.utc).timestamp()) - 1
-        where.extend((f"first_release_date >= {start}", f"first_release_date <= {end}"))
-    rows = igdb_query(
-        cfg, "games",
-        f'search "{escaped}"; {IGDB_CATALOG_FIELDS} where '
-        f'{" & ".join(where)}; sort name asc; limit 500; '
-        f'offset {max(0, min(int(offset), 10000))};',
-        strict=True,
-    )
+    query_text = str(query or "").strip()
+    escaped = query_text.replace("\\", "\\\\").replace('"', '\\"')
+    page = f"limit 500; offset {max(0, min(int(offset), 10000))};"
+    if query_text:
+        # IGDB rejects `search` combined with `sort` (HTTP 406) and returns no
+        # rows when `search` is combined with a `where` filter. Request a
+        # relevance-ordered page and apply the main-game, platform and year
+        # filters to it locally, preserving IGDB's relevance order.
+        rows = igdb_query(
+            cfg, "games", f'search "{escaped}"; {IGDB_CATALOG_FIELDS} {page}',
+            strict=True,
+        )
+    else:
+        where = [IGDB_MAIN_GAMES]
+        if platform_ids:
+            where.append("platforms = (" + ",".join(str(i) for i in platform_ids) + ")")
+        if release_year:
+            start = int(datetime.datetime(release_year, 1, 1, tzinfo=datetime.timezone.utc).timestamp())
+            end = int(datetime.datetime(release_year + 1, 1, 1, tzinfo=datetime.timezone.utc).timestamp()) - 1
+            where.extend((f"first_release_date >= {start}", f"first_release_date <= {end}"))
+        rows = igdb_query(
+            cfg, "games",
+            f'{IGDB_CATALOG_FIELDS} where {" & ".join(where)}; sort name asc; '
+            f'{page}',
+            strict=True,
+        )
     selected = []
     consumed = 0
     target = _igdb_limit(limit)
+    platform_set = {int(i) for i in platform_ids} if platform_ids else set()
     for row in rows:
         consumed += 1
+        if query_text:
+            try:
+                if int(row.get("game_type") or 0) != 0:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            if platform_set:
+                row_platforms = {
+                    int(item.get("id")) for item in (row.get("platforms") or [])
+                    if isinstance(item, dict) and item.get("id") is not None
+                }
+                if not (row_platforms & platform_set):
+                    continue
+            if release_year:
+                stamp = row.get("first_release_date")
+                if not isinstance(stamp, (int, float)):
+                    continue
+                if datetime.datetime.fromtimestamp(
+                        stamp, datetime.timezone.utc).year != release_year:
+                    continue
         game = igdb_catalog_row(row)
         if genre and not any(value.casefold() == genre.casefold() for value in game["genres"]):
             continue

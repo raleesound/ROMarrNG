@@ -304,6 +304,34 @@ def _seerr_title_key(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", without_marks)
 
 
+#: Trailing No-Intro region/language/version tags, e.g.
+#: "(Europe) (En,Fr,De,Es,It)" or "[!]". Only trailing groups are removed so a
+#: parenthesised word inside a real title is preserved.
+_TRAILING_NO_INTRO_TAGS = re.compile(r"(?:\s*[\(\[](?:[^\)\]]*)[\)\]])+\s*$")
+
+
+def _seerr_clean_title(value: str) -> str:
+    """Drop trailing No-Intro tags so a renamed file matches its catalog title."""
+    return _TRAILING_NO_INTRO_TAGS.sub("", str(value or "")).strip()
+
+
+def _seerr_row_matches(row: dict, wanted: str) -> bool:
+    """Whether one library row names the requested game.
+
+    A renamed file carries No-Intro region/language tags that the catalog
+    title does not, and the library server may also hold the provider title in
+    ``metadata_title``. Either is accepted; the raw name is still checked first
+    so an exact match is never rejected by tag stripping.
+    """
+    name = str(row.get("name") or "")
+    if _seerr_title_key(name) == wanted:
+        return True
+    if _seerr_title_key(_seerr_clean_title(name)) == wanted:
+        return True
+    metadata = str(row.get("metadata_title") or "")
+    return bool(metadata) and _seerr_title_key(metadata) == wanted
+
+
 _DAT_REGION_ALIASES = {
     "u": "usa", "us": "usa", "usa": "usa", "north america": "usa",
     "ntsc": "usa", "ntsc u": "usa", "ntsc us": "usa",
@@ -352,7 +380,8 @@ def _seerr_library_lookup(service, titles: list[dict]) -> dict:
     latest = {(item.platform, _seerr_title_key(item.game)): item
               for item in service.queue}
     incomplete = {key for key, item in latest.items()
-                  if item.state == "import-failed"}
+                  if item.state == "import-failed"
+                  and "already in the library" not in (item.detail or "").casefold()}
     # Preserve catalog identity even when an imported package/folder is named
     # by a console title ID rather than the title the user requested.
     for item in service.queue:
@@ -388,18 +417,47 @@ def _seerr_library_lookup(service, titles: list[dict]) -> dict:
 
 
 def _seerr_library_matches(service, request: SeerrRequest) -> list[dict]:
+    wanted = _seerr_title_key(request.game)
     try:
-        rows = service.library_view(q=request.game, limit=500).get("items", [])
+        rows = service.library_view(platform=request.platform,
+                                    limit=500).get("items", [])
     except Exception:
-        return []
-    wanted_title = _seerr_title_key(request.game)
+        rows = []
     matches = []
     for row in rows:
-        if _seerr_title_key(row.get("name", "")) != wanted_title:
-            continue
         platform = resolve(row.get("platform", ""))
-        if platform and platform.slug == request.platform:
+        if platform and platform.slug != request.platform:
+            continue
+        if _seerr_row_matches(row, wanted):
             matches.append(row)
+    if matches:
+        return matches
+    # A renamed or console-ID-named file may not resemble the catalog title at
+    # all. The queue keeps the requested title and the exact destinations,
+    # and persists across restarts, so accept an imported row whose files are
+    # still under this platform's library root -- the same evidence
+    # `_seerr_library_lookup` already trusts.
+    target = service.library_for(request.platform) or service.default_library()
+    if target is None:
+        return matches
+    try:
+        root = service.library_root(target[0]).resolve(strict=True)
+    except (OSError, ValueError):
+        return matches
+    for item in service.queue:
+        if (item.platform != request.platform or item.state != "imported"
+                or not item.imported_paths):
+            continue
+        if (_seerr_title_key(item.game) != wanted
+                and _seerr_title_key(_seerr_clean_title(item.game)) != wanted):
+            continue
+        try:
+            if all(Path(path).resolve(strict=True).is_relative_to(root)
+                   for path in item.imported_paths):
+                matches.append({"name": item.game, "platform": item.platform})
+                break
+        except (OSError, ValueError):
+            continue
     return matches
 
 
@@ -2565,7 +2623,8 @@ class ROMarr:
         like one the scorer picked, or Activity and Wanted start disagreeing
         with each other depending on how a game was requested.
         """
-        client = pick_client(pick.protocol, self.clients)
+        client = pick_client(pick.protocol, self.clients,
+                             platform_slug=platform_slug)
         if client is None:
             if external_request_id and not self.store.mark_seerr_dispatching(
                     external_request_id):

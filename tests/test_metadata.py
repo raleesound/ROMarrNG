@@ -346,3 +346,56 @@ def test_a_calendar_provider_that_raises_does_not_break_the_page(monkeypatch):
     monkeypatch.setitem(module.CALENDAR_PROVIDERS, "rawg", boom)
     got = module.calendar([{"type": "rawg", "api_key": "k"}])
     assert got["items"] == [] and got["error"]
+
+
+# --- catalog text search ---------------------------------------------------
+
+def test_catalog_search_drops_sort_and_where_when_igdb_searches(monkeypatch):
+    """IGDB answers `search` + `sort` with 406 and `search` + `where` with no
+    rows, so the text-search path must send only search+fields and filter the
+    page locally. See issue #79."""
+    from romarr import metadata as module
+
+    calls = []
+
+    def query(cfg, endpoint, body, *, strict=False):
+        calls.append(body)
+        assert endpoint == "games"
+        return [
+            {"id": 1, "name": "Fire Emblem", "game_type": 0,
+             "platforms": [{"id": 20, "name": "Game Boy Advance"}]},
+            {"id": 2, "name": "Fire Emblem DLC", "game_type": 1,
+             "platforms": [{"id": 20, "name": "Game Boy Advance"}]},
+            {"id": 3, "name": "Other Game", "game_type": 0,
+             "platforms": [{"id": 99, "name": "Other"}]},
+        ]
+
+    monkeypatch.setattr(module, "igdb_query", query)
+
+    games, _ = module.igdb_catalog_search(
+        {}, "fire emblem", 10, 0, platform_ids=[20])
+
+    sent = calls[0].lower()
+    assert "search \"fire emblem\"" in sent
+    assert "sort" not in sent
+    assert "where" not in sent
+    assert [game["title"] for game in games] == ["Fire Emblem"]
+
+
+def test_catalog_search_keeps_sort_and_where_without_a_query(monkeypatch):
+    from romarr import metadata as module
+
+    calls = []
+
+    def query(cfg, endpoint, body, *, strict=False):
+        calls.append(body)
+        return []
+
+    monkeypatch.setattr(module, "igdb_query", query)
+
+    module.igdb_catalog_search({}, "   ", 10, 0, platform_ids=[20])
+
+    sent = calls[0].lower()
+    assert "search" not in sent
+    assert "sort name asc" in sent
+    assert "game_type = 0" in calls[0]

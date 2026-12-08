@@ -3463,19 +3463,52 @@ def match_queue_item(queue, download: dict, *, client_id: str = ""):
     return matches[0] if matches else None
 
 
-def pick_client(protocol: str, clients: list) -> object | None:
-    """The first configured, reachable client that speaks this protocol.
+def _client_platforms(value) -> tuple[str, ...]:
+    """The platform slugs a client is scoped to, normalized for comparison."""
+    if value is None:
+        return ()
+    if isinstance(value, (list, tuple, set)):
+        parts = value
+    else:
+        parts = re.split(r"[,\s]+", str(value))
+    return tuple(dict.fromkeys(
+        str(part).strip().lower() for part in parts if str(part).strip()))
+
+
+def pick_client(protocol: str, clients: list, *,
+                platform_slug: str = "") -> object | None:
+    """A configured client that speaks this protocol and can take this platform.
 
     Configured is checked before reachable so an unconfigured client is simply
     skipped rather than producing a connection error on every request.
+
+    A client created with a non-empty ``platforms`` list only accepts those
+    platforms, so two clients of the same protocol can serve different systems
+    (for example a second qBittorrent on another machine for Switch). Clients
+    scoped to the requested platform are preferred over unscoped clients, but
+    an unscoped client keeps the original "first configured" behaviour. With
+    no platform context every remaining client is eligible, preserving callers
+    that only know the protocol.
     """
     wanted = (protocol or "torrent").lower()
-    for client in clients:
-        if getattr(client, "protocol", "") != wanted:
-            continue
-        if not getattr(client, "configured", True):
-            continue
-        return client
+    platform = str(platform_slug or "").strip().lower()
+    candidates = [client for client in clients
+                  if getattr(client, "protocol", "") == wanted
+                  and getattr(client, "configured", True)]
+
+    def eligible(client) -> bool:
+        allowed = getattr(client, "platforms", ())
+        return not (platform and allowed and platform not in allowed)
+
+    def targeted(client) -> bool:
+        return bool(platform and platform in getattr(client, "platforms", ()))
+
+    for client in candidates:
+        if targeted(client):
+            return client
+    for client in candidates:
+        if eligible(client):
+            return client
     return None
 
 
@@ -3500,6 +3533,9 @@ _COMMON = [
     FIELD("port", "Port", "int"),
     FIELD("use_ssl", "Use SSL", "bool", False),
     FIELD("url_base", "URL Base", help="Adds a prefix, for use behind a reverse proxy"),
+    FIELD("platforms", "Platforms",
+          help="Only route these platform slugs to this client (comma-separated, "
+               "e.g. switch, ps2). Leave empty to accept every platform."),
 ]
 
 
@@ -3515,6 +3551,9 @@ def _debrid_fields(token_help: str, save_default: str,
     return [
         FIELD("name", "Name"),
         FIELD("enable", "Enable", "bool", True),
+        FIELD("platforms", "Platforms",
+              help="Only route these platform slugs to this client "
+                   "(comma-separated). Leave empty for every platform."),
         FIELD("api_token", token_label, "secret", help=token_help),
         FIELD("save_path", "Save Path", default=save_default,
               help="The service fetches the release on its own hardware; "
@@ -4077,6 +4116,7 @@ def build_client(cfg: dict):
     client.config_id = cfg.get("id")
     client.display_name = cfg.get("name") or spec["label"]
     client.enabled = bool(cfg.get("enable", True))
+    client.platforms = _client_platforms(cfg.get("platforms"))
     return client
 
 

@@ -824,6 +824,28 @@ class Romm:
                     return False
                 break
 
+        # RomM 5.4.1 lists `scan_library` but refuses to run it manually
+        # (`manual_run: false`), answering `/api/tasks/run/scan_library` with
+        # 400 "cannot be run". It exposes a dedicated scan endpoint instead.
+        # Fall back to that before reporting failure, mapping the quick-scan
+        # intent onto its `type` field and passing the platform through.
+        if not response.ok and response.status_code in (400, 404):
+            scan_payload: dict = {"type": "quick"}
+            if platform_slug:
+                scan_payload["platforms"] = [platform_slug]
+            try:
+                fallback = self._session.post(
+                    f"{base}/api/tasks/scan", json=scan_payload,
+                    headers=self._headers(), timeout=self._config.timeout)
+            except requests.RequestException as err:
+                log.warning("romm rescan failed: %s", err)
+                return False
+            if fallback.ok:
+                log.info("romm accepted a direct /api/tasks/scan rescan")
+                return True
+            if fallback.status_code != 404:
+                response = fallback
+
         if response.status_code in (401, 403) and                 "not found" not in str(response.text or "").lower():
             # Distinguished from a generic failure because the fix is specific
             # and otherwise invisible: the service account needs the task
