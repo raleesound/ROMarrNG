@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.14.23] - 2026-12-08
+
+### User-facing changes
+
+#### Added
+
+- **Switch:** Identify Switch games from metadata inside NSP, NSZ, XCI and XCZ files. Tickets work without keys; optional SWITCH_KEYS_PATH enables encrypted headers and CNMT versions. Local-library scans, Manual Import and Organize display identity evidence and flag conflicts without claiming checksum verification. See docs/SWITCH-IDENTIFICATION.md.
+- **Downloads:** Download clients can be scoped to platforms with a comma-separated platform list. A scoped client only takes grabs for those platforms and is preferred over an unscoped client; an unscoped client keeps the previous first-configured behaviour.
+
+#### Changed
+
+- **Switch:** The README now introduces embedded Switch identification and links to a detailed guide covering support with and without keys, Docker/source setup, accepted keys, rescanning, versions, routing and troubleshooting. Interface help and configuration examples reflect the same behavior.
+
+#### Fixed
+
+- **Catalog:** IGDB catalogue text search no longer fails with HTTP 406. Queries keep IGDB's relevance order and apply the main-game, platform and year filters locally instead of combining `search` with `sort` or `where`, which IGDB rejects.
+- **Romm:** Post-import rescans now work on RomM 5.4.1. When `scan_library` is scheduled-only and refuses a manual run, ROMarrNG falls back to RomM's dedicated `/api/tasks/scan` endpoint, passing the platform through, instead of logging a rejected rescan.
+- **Seerrng:** SeerrNG intake now recognises owned titles whose files carry No-Intro region or language tags, or whose library name differs from the catalog title. A duplicate that failed with "already in the library" no longer hides the original import.
+- **Switch Collections:** Switch Collections retains selected title IDs and known package versions when TitleDB changes a game's display name. Unknown versions, family-only identities and results requiring review cannot claim an exact content/version match, and identity evidence never becomes checksum verification.
+
 ## [0.14.22] - 2026-11-18
 
 ### User-facing changes
