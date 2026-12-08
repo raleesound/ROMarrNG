@@ -50,7 +50,7 @@ import logging
 import os
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Optional
 
@@ -486,8 +486,124 @@ def validate_switch_rom(filename: str, title_id: Optional[str] = None,
     return result
 
 
+def identify_switch_rom(path: str | Path, *, index: Optional[TitleDBIndex] = None,
+                        keys_path: str | Path | None = None,
+                        filename: str | None = None) -> dict:
+    """Identify a package from bounded embedded metadata, then its filename.
+
+    Catalogue existence, embedded identity and checksum verification are
+    different facts. Keep each visible, including why binary identification
+    was unavailable. An ambiguous or structurally damaged package never
+    becomes a confident match merely because its outer filename names a game.
+    """
+    from .switch_metadata import inspect_switch_file
+
+    name = Path(filename if filename is not None else path).name
+    metadata = inspect_switch_file(path, keys_path=keys_path)
+    candidates = [asdict(candidate) for candidate in metadata.candidates]
+    filename_ids = list(dict.fromkeys(tid.lower() for tid in re.findall(
+        r"(?<![0-9A-Fa-f])([0-9A-Fa-f]{16})(?![0-9A-Fa-f])", name)))
+    filename_id = filename_ids[0] if filename_ids else ""
+    version_tag = _FILE_VERSION_TAG.search(name)
+    named_version = int(version_tag[1]) if version_tag else None
+    diagnostics = list(metadata.details)
+    blocked = metadata.status in ("ambiguous", "invalid")
+    version_conflict = False
+    binary = metadata.status == "identified" and bool(metadata.title_id)
+    raw_id = str(metadata.title_id or "").lower()
+    title_id = raw_id
+    family = str(metadata.base_title_id or "").lower()
+    scope = "content"
+
+    # A game card can carry only the ticket of its bundled update. That
+    # ticket identifies a family, not the content type of the whole card.
+    # Keep the actual ticket IDs, and never route such a cartridge as an update.
+    ticket_family = (binary and metadata.source == "ticket"
+                     and Path(name).suffix.lower() in (".xci", ".xcz"))
+    if ticket_family:
+        title_id = family or base_tid_of(raw_id)
+        scope = "family"
+        diagnostics.append("The ticket identifies the game family; cartridge "
+                           "content type and version need readable NCA metadata.")
+
+    if binary:
+        result = validate_switch_rom(name, title_id=title_id, index=index)
+        candidate_ids = {str(row.get("title_id") or "").lower()
+                         for row in candidates} | {title_id}
+        conflict = any(
+            (base_tid_of(tid) != family if ticket_family and family else
+             tid not in candidate_ids) for tid in filename_ids)
+        result.update(
+            title_id=title_id, base_title_id=family or base_tid_of(title_id),
+            kind="unknown" if ticket_family else str(metadata.kind or result["kind"]),
+            source=str(metadata.source or ""),
+            file_version=None if ticket_family else metadata.version,
+            version_source="cnmt" if metadata.version is not None and not ticket_family else "",
+        )
+        version_conflict = (not ticket_family and metadata.version is not None
+                            and named_version is not None and metadata.version != named_version)
+        # Keep a labelled filename version only if it describes this content.
+        # The catalogue's latest_version is never an installed-file version.
+        if (result["file_version"] is None and not conflict and not ticket_family
+                and named_version is not None):
+            result.update(file_version=named_version, version_source="filename")
+        if conflict:
+            diagnostics.append("The filename title ID disagrees with embedded "
+                               "metadata; review it before routing or renaming.")
+        if version_conflict:
+            diagnostics.append("The filename version disagrees with embedded "
+                               "CNMT metadata; the embedded version is used.")
+    elif blocked:
+        result = {
+            "valid": False, "status": metadata.status, "title": None,
+            "kind": "", "latest_version": 0, "details": "",
+            "title_id": "", "base_title_id": "", "source": "",
+            "file_version": None, "version_source": "",
+        }
+        conflict = False
+    else:
+        result = validate_switch_rom(name, index=index)
+        title = result.get("title")
+        title_id = str(getattr(title, "title_id", "") or filename_id).lower()
+        result.update(
+            title_id=title_id, base_title_id=base_tid_of(title_id),
+            source="filename" if filename_id else "name" if title else "",
+            file_version=named_version if title_id else None,
+            version_source="filename" if named_version is not None and title_id else "",
+        )
+        scope = "name" if result["source"] == "name" else "content"
+        conflict = len(filename_ids) > 1
+        if conflict:
+            diagnostics.append("The filename contains multiple title IDs; "
+                               "review the package before routing or renaming.")
+
+    if result.get("status") == "verified":
+        result["details"] = "Title ID is in TitleDB; file bytes are not verified."
+    if diagnostics:
+        result["details"] = " ".join(filter(None, [result.get("details", ""), *diagnostics]))
+    result.update(
+        metadata_status=metadata.status, metadata_details=diagnostics,
+        metadata_complete=getattr(metadata, "complete", True),
+        candidates=candidates, raw_title_id=raw_id, identity_scope=scope,
+        filename_title_id=filename_id, filename_conflict=conflict,
+        filename_version=named_version, filename_version_conflict=version_conflict,
+        requires_review=(blocked or conflict or version_conflict
+                         or metadata.status == "unavailable"), checksum_verified=False,
+    )
+    content_ids = {str(row.get("title_id") or "").lower()
+                   for row in candidates if row.get("title_id")}
+    result["routing_eligible"] = (
+        not result["requires_review"] and scope == "content"
+        and len(content_ids) <= 1
+        and ((result["source"] in ("cnmt", "nca_header") and result["metadata_complete"])
+             or result["source"] == "filename"
+             or (result["source"] == "ticket" and filename_ids == [title_id])))
+    return result
+
+
 SWITCH_COLLECTION = "TitleDB (Switch)"
 _VERSION_TAG = re.compile(r"\[v(\d+)\]", re.I)
+_FILE_VERSION_TAG = re.compile(r"(?:\[v|(?<![0-9a-z])v)(\d+)\]?(?=$|[^0-9a-z])", re.I)
 _TITLE_TAG = re.compile(r"\[([0-9a-f]{16})\]", re.I)
 
 

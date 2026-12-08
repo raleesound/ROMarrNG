@@ -607,6 +607,7 @@ refused. The Download Clients page names any protocol left uncovered.
 | `DAT_PATH` | unset | A directory of No-Intro/Redump DATs. Point it at a directory holding **only** DATs. Pointed at a ROM library it used to hang startup for ten minutes; it now scans three levels deep, stops after 40,000 files, and says on the status page that it stopped early — which is a warning, not a working configuration. |
 | `TITLED_NAMES` | unset | Set to `1` to load Switch title names from TitleDB. This adds a 65–95 MB region file and uses more memory; basic title-ID validation is available without it. |
 | `TITLED_REGION` | `US.en` | Selects the TitleDB region file used when `TITLED_NAMES=1`. |
+| `SWITCH_KEYS_PATH` | unset | Optional local `prod.keys` file for encrypted Switch metadata. Embedded tickets work without it. In Docker, use a read-only mount and its container path. See [Switch identification](SWITCH-IDENTIFICATION.md). |
 
 Loaded DAT entries can also power SeerrNG's preservation catalog without IGDB
 credentials. Configure `DAT_PATH`; the contract advertises the supported

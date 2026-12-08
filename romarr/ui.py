@@ -1922,6 +1922,7 @@ function shelfEditor(g, meta){
     ${g.cover?`<div class="art" style="height:210px;margin:10px 0;background:var(--art)"><img src="${esc(g.cover)}" alt="${esc(g.metadata_title||g.name)} cover" loading="lazy" referrerpolicy="no-referrer" style="width:100%;height:100%;object-fit:contain"></div>`:''}
     <div class="sub">${esc(g.platform||'Unknown system')}${g.metadata_source?` · ${esc(g.metadata_source)}`:''}
       ${g.matched_by?` · ${g.matched_by==='dat'?'DAT match':'filename match'}`:''}</div>
+    ${switchEvidenceMarkup(g.switch)}
     ${g.summary?`<p class="help" style="margin:8px 0">${esc(g.summary)}</p>`:''}
     ${g.metadata_status&&g.metadata_status!=='identified'?`<p class="panel-note panel-warn">Metadata: ${esc(g.metadata_status.replaceAll('_',' '))}</p>`:''}
     <div class="row" style="gap:8px;align-items:end;margin:12px 0">
@@ -5831,6 +5832,24 @@ RENDER.collections=async()=>{
   };
 };
 
+// Identity evidence is separate from the DAT checksum verdict on both pages.
+const switchEvidenceMarkup=(info,{details=true}={})=>{
+  if(!info||typeof info!=='object')return '';
+  const embedded=['ticket','nca_header','cnmt'].includes(info.source);
+  const label=embedded?(info.identity_scope==='family'?'Embedded game family':'Embedded title ID')
+    :info.source==='filename'?'Filename title ID':'Switch identification';
+  const name=info.title&&typeof info.title==='object'?info.title.name:'';
+  let out='<div class="switch-evidence" style="margin-top:5px">'+interfaceMarkup(label);
+  if(info.title_id)out+=' <code lang="und" dir="ltr">'+esc(info.title_id)+'</code>';
+  if(name)out+='<div lang="und" dir="auto">'+esc(name)+'</div>';
+  if(details&&info.file_version!==null&&info.file_version!==undefined)
+    out+='<div>'+interfaceMarkup('Version')+' <span lang="und" dir="ltr">'+esc(info.file_version)+'</span></div>';
+  if(info.requires_review)out+='<div class="pill" style="background:var(--warn);color:var(--warn-ink)">'
+    +interfaceMarkup('Review identification')+'</div>';
+  if(details&&info.details)out+='<div class="help" style="margin:3px 0">'+appMessageMarkup(info.details)+'</div>';
+  return out+'</div>';
+};
+
 RENDER.organize=async()=>{
   const p=$('#page');
   const token=(window._organizeViewToken||0)+1;
@@ -5930,6 +5949,8 @@ RENDER.organize=async()=>{
       const confidenceLabel={
         dat_verified:'DAT checksum verified',
         title_id_catalog:'TitleDB ID match · bytes unverified',
+        embedded_title_id:'Embedded title ID',
+        switch_review:'Review identification',
         provider_suggestion:'Provider suggestion · review',
         local_metadata:'Imported local metadata · review title',
         ambiguous_name:'Ambiguous title · review',
@@ -5944,10 +5965,11 @@ RENDER.organize=async()=>{
           const metadata=row.metadata||{};
           const ver=sw.file_version===null||sw.file_version===undefined?'':'v'+esc(sw.file_version)+' / latest '+esc(sw.latest_version||0);
           const switchLine=sw.title_id
-            ?'<div lang="und" dir="ltr">'+esc(sw.kind||'title')+' · '+esc(sw.title_id)+'</div>'
+            ?switchEvidenceMarkup(sw,{details:false})
+              +'<div lang="und" dir="auto">'+esc(sw.kind||'title')+'</div>'
               +(sw.base_title?'<div>'+esc(sw.base_title)+'</div>':'')
               +(ver?'<div class="help" style="margin:3px 0">'+ver+' · '+esc(sw.version_status||'unknown')+'</div>':'')
-            :'<span class="help">No TitleDB ID</span>';
+            :(sw.metadata_status?switchEvidenceMarkup(sw):'<span class="help">No TitleDB ID</span>');
           const art=row.cover_path
             ?'<img src="/api/v1/organizer/art?identity_id='+encodeURIComponent(row.identity_id||'')+'" alt="" loading="lazy" style="width:42px;height:58px;object-fit:cover;border-radius:4px;vertical-align:middle;margin-inline-end:8px">'
             :'';
@@ -5968,7 +5990,7 @@ RENDER.organize=async()=>{
               +manifestInfo
             :'<span lang="und" dir="auto">'+esc(row.relative_path||'')+'</span>'+manifestInfo;
           return '<tr data-identity="'+esc(row.identity_id||'')+'"><td>'+art+'<b>'+esc(title)+'</b>'
-            +'<div class="help" style="margin:4px 0">'+esc(confidenceLabel[row.confidence]||row.confidence||'Unknown')+'</div>'
+            +'<div class="help" style="margin:4px 0">'+appMessageMarkup(confidenceLabel[row.confidence]||row.confidence||'Unknown')+'</div>'
             +'<div class="help" style="margin:0">'+esc(row.match_details||'')+'</div>'
             +(canMap?'<button type="button" class="btn ghost org-map" style="margin-top:7px">Confirm or edit title</button>':'')
             +'</td><td>'+pathCell+'</td><td>'+switchLine+'</td>'
@@ -6162,7 +6184,7 @@ RENDER.manualimport=async()=>{
            +'data-verdict="'+esc(x.verdict)+'">'
            +'<td><span lang="und" dir="auto">'+esc(x.filename)+'</span></td>'
            +'<td><select class="mi-pf">'+opts(x.platform)+'</select></td>'
-           +'<td class="help" style="margin:0">'+appMessageMarkup(x.reason)+'</td>'
+           +'<td class="help" style="margin:0">'+appMessageMarkup(x.reason)+switchEvidenceMarkup(x.catalogue)+'</td>'
            +'<td>'+(x.hollow?'<span class="pill" lang="und" dir="auto" style="background:var(--bad);color:var(--bad-ink)" '+manualDiagnosticTitle(x.hollow)+'>'+interfaceMarkup('ui.empty-file.0045fa2e36')+'</span><br>':'')+verdict(x.verdict)+(x.header_says?'<br><span class="pill" lang="und" dir="auto" style="background:var(--warn);color:var(--warn-ink)" '+manualDiagnosticTitle(x.header_detail||'')+'>'+interfaceMarkup('ui.header-says.b5143b147b')+' <span lang="und" dir="auto">'+esc(x.header_says)+'</span></span>':'')+'</td>'
            +'<td><button class="btn mi-go">'+interfaceMarkup('ui.import.2cff9baabf')+'</button></td>'
            +'<td class="mi-st help" style="margin:0"></td></tr>').join('')

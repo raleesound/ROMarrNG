@@ -60,3 +60,33 @@ Each disposition is retained so credit does not overstate what the fork changed.
 - [issue #48](https://github.com/BlizzHacker/romarr/issues/48) — “Dashboard is completely non-interactive: invalid JS line-continuation backslashes in ui.py break the inline script,” opened upstream by [@MandoMain](https://github.com/MandoMain). Audit disposition: **Implemented/adapted**.
 
 _Attribution ledger refreshed 2026-11-09; 48 source records._
+
+## Embedded Switch identification — additional format and design sources
+
+The feature requested directly for ROMarrNG on 2026-12-07 is independently
+implemented. The sources below informed its file layouts, cryptographic
+handling and distinction between a ticket's ID and a package's content type;
+they are not additional ROMarr issue/PR records and are not included in the
+48-record audit count above.
+
+- [Switchbrew](https://switchbrew.org/wiki/Main_Page) community documentation:
+  [tickets](https://switchbrew.org/wiki/Ticket),
+  [NCA](https://switchbrew.org/wiki/NCA), and
+  [CNMT](https://switchbrew.org/wiki/CNMT) format references.
+- [@SciresM](https://github.com/SciresM)'s
+  [hactool](https://github.com/SciresM/hactool): reference implementations of
+  container layouts and NCA sector/counter handling.
+- [@Atmosphere-NX](https://github.com/Atmosphere-NX)'s
+  [content metadata definitions](https://github.com/Atmosphere-NX/Atmosphere/blob/master/libraries/libstratosphere/include/stratosphere/ncm/ncm_content_meta.hpp):
+  CNMT content types, extended headers and declared sizes.
+- [@nicoboss](https://github.com/nicoboss)'s
+  [NSZ format specification](https://github.com/nicoboss/nsz/blob/master/docs/formats.md):
+  preserved container structure and unchanged NCA header prefixes in NCZ.
+- [@rommapp](https://github.com/rommapp)'s
+  [argosy-sigil Switch documentation](https://github.com/rommapp/argosy-sigil/blob/main/docs/platforms/switch.md):
+  design reference for keyless ticket identification, keyed manifest reading,
+  and bundled-update ambiguity. No argosy-sigil dependency is introduced.
+
+These authors contributed to their respective projects; the references do not
+imply participation in or endorsement of ROMarrNG. No source files or keys from
+these projects are bundled by this feature.

@@ -36,7 +36,7 @@ from .dat import UNKNOWN, VERIFIED, header_size
 from .frontends import esde_folder, romarr_game_document
 from .metadata import clean_title
 from .platforms import PLATFORMS, resolve
-from .titled import base_tid_of, validate_switch_rom
+from .titled import identify_switch_rom
 
 log = logging.getLogger(__name__)
 
@@ -54,8 +54,6 @@ RENAME_PLAN_BATCH_SIZE = 200
 MAX_RENAME_PLAN_BATCH = 500
 ART_HOSTS = frozenset({"images.igdb.com", "media.rawg.io"})
 ARCHIVE_EXTENSIONS = frozenset({".zip", ".7z", ".rar"})
-_SWITCH_ID = re.compile(r"(?<![0-9a-f])([0-9a-f]{16})(?![0-9a-f])", re.I)
-_SWITCH_VERSION = re.compile(r"(?:^|[\s._-])\[?v(\d+)\]?(?=$|[\s._-])", re.I)
 _DISC_SUFFIX = re.compile(
     r"(?i)(?:[\s._-]*[\(\[]?\s*(?:disc|disk|cd)\s*0*(\d+)\s*[\)\]]?)"
     r"(?:[\s._-]+(?:\([^)]*\)|\[[^]]*\]))*\s*$")
@@ -1442,56 +1440,45 @@ class LibraryOrganizer:
                     switch_title = ""
                     switch = {}
                     if slug == "switch" and not is_directory:
-                        try:
-                            result = validate_switch_rom(
-                                path.name, index=self.service.ensure_titled())
-                            title_obj = result.get("title")
-                            tid = _SWITCH_ID.search(path.name)
-                            status = str(result.get("status") or "unknown")
-                            if tid or title_obj or status == "matched_by_name":
-                                title_id = str((getattr(title_obj, "title_id", "")
-                                                or (tid.group(1) if tid else "")))
-                                switch_kind = str(result.get("kind") or
-                                                  getattr(title_obj, "kind", "") or "")
-                                base_title_id = base_tid_of(title_id) if title_id else ""
-                                title_index = self.service.ensure_titled()
-                                base_title_obj = (title_index.lookup_by_id(base_title_id)
-                                                  if base_title_id else None)
-                                switch_title = str(
-                                    getattr(title_obj, "name", "")
-                                    or getattr(base_title_obj, "name", "") or "")
-                                file_version_match = _SWITCH_VERSION.search(path.stem)
-                                file_version = int(file_version_match.group(1)) if file_version_match else None
-                                latest = int(result.get("latest_version") or 0)
-                                version_state = (
-                                    "unlabelled" if switch_kind == "update" and latest > 0
-                                    else "not-applicable" if switch_kind in ("base", "dlc")
-                                    else "unknown")
-                                if (file_version is not None and latest > 0
-                                        and switch_kind == "update"):
-                                    version_state = ("outdated" if file_version < latest else
-                                                     "future" if file_version > latest else "current")
-                                switch = {
-                                    "title_id": title_id,
-                                    "base_title_id": base_title_id,
-                                    "base_title": str(getattr(base_title_obj, "name", "") or ""),
-                                    "kind": switch_kind,
-                                    "catalog_status": status,
-                                    "matched_by_name": status == "matched_by_name",
-                                    "file_version": file_version,
-                                    "latest_version": latest,
-                                    "version_status": version_state,
-                                    "details": str(result.get("details") or ""),
-                                    "bytes_verified": False,
-                                }
-                                if file_version is not None and version_state == "outdated":
-                                    totals["switch_outdated"] += 1
-                                if status == "matched_by_name":
-                                    confidence = "ambiguous_name"
-                                elif status == "verified":
-                                    confidence = "title_id_catalog"
-                        except Exception as exc:
-                            log.debug("Switch catalogue lookup failed (%s)", type(exc).__name__)
+                        result = identify_switch_rom(
+                            path, index=self.service.ensure_titled(),
+                            keys_path=self.service._switch_keys_path)
+                        title_obj = result.get("title")
+                        status = str(result.get("status") or "unknown")
+                        title_id = str(result.get("title_id") or "")
+                        switch_kind = str(result.get("kind") or "")
+                        base_title_id = str(result.get("base_title_id") or "")
+                        title_index = self.service.ensure_titled()
+                        base_title_obj = (title_index.lookup_by_id(base_title_id)
+                                          if base_title_id else None)
+                        switch_title = str(
+                            getattr(title_obj, "name", "")
+                            or getattr(base_title_obj, "name", "") or "")
+                        file_version = result.get("file_version")
+                        latest = int(result.get("latest_version") or 0)
+                        version_state = (
+                            "unlabelled" if switch_kind == "update" and latest > 0
+                            else "not-applicable" if switch_kind in ("base", "dlc")
+                            else "unknown")
+                        if (file_version is not None and latest > 0
+                                and switch_kind == "update"):
+                            version_state = ("outdated" if file_version < latest else
+                                             "future" if file_version > latest else "current")
+                        # Preserve failed/ambiguous inspections too, so the
+                        # review UI can explain why no identity was selected.
+                        switch = {
+                            key: value for key, value in result.items()
+                            if key not in ("title", "valid", "status")
+                        }
+                        switch.update({
+                            "base_title": str(getattr(base_title_obj, "name", "") or ""),
+                            "catalog_status": status,
+                            "matched_by_name": status == "matched_by_name",
+                            "version_status": version_state,
+                            "bytes_verified": False,
+                        })
+                        if file_version is not None and version_state == "outdated":
+                            totals["switch_outdated"] += 1
 
                     manual = bool(cached.get("manual_mapping"))
                     info = {}
@@ -1527,7 +1514,7 @@ class LibraryOrganizer:
                         title = str(cached.get("canonical_title") or "")
                     else:
                         lookup_deferred = provider_lookups >= MAX_PROVIDER_LOOKUPS_PER_SCAN
-                        if not lookup_deferred:
+                        if not lookup_deferred and not switch.get("requires_review"):
                             verification = dat_match if dat_match.status == VERIFIED else None
                             lookup_name = switch_title or path.name
                             info_obj = self.service.metadata.identify(
@@ -1553,6 +1540,8 @@ class LibraryOrganizer:
                                 confidence = "ambiguous_name"
                             elif switch.get("catalog_status") == "verified":
                                 confidence = "title_id_catalog"
+                            elif switch.get("metadata_status") == "identified":
+                                confidence = "embedded_title_id"
                             elif info.get("title"):
                                 confidence = "provider_suggestion"
                             else:
@@ -1583,6 +1572,14 @@ class LibraryOrganizer:
                           and switch.get("catalog_status") == "verified"):
                         title = switch_title or title or clean_title(path.name)
                         confidence = "title_id_catalog"
+
+                    if not manual and switch.get("requires_review"):
+                        confidence = "switch_review"
+                        title = switch_title or title or clean_title(path.name)
+                    elif (not manual and switch.get("metadata_status") == "identified"
+                          and confidence not in ("dat_verified", "local_metadata", "title_id_catalog")):
+                        confidence = "embedded_title_id"
+                        title = switch_title or title or clean_title(path.name)
 
                     previous_cover = str(cached.get("cover_path") or "")
                     cover_path = local_cover or previous_cover
@@ -1620,7 +1617,7 @@ class LibraryOrganizer:
                             str(getattr(dat_match, "game", "") or "Exact DAT checksum match")
                             if confidence == "dat_verified" else
                             str(switch.get("details") or "Title ID found in TitleDB; file bytes are not verified")
-                            if confidence == "title_id_catalog" else
+                            if confidence in ("title_id_catalog", "embedded_title_id", "switch_review") else
                             "Imported from the existing ES-DE gamelist; review before renaming"
                             if confidence == "local_metadata" else
                             "Metadata provider title suggestion; confirm before renaming"
@@ -1724,7 +1721,7 @@ class LibraryOrganizer:
             rows = _collapse_disc_groups(rows)
         if review_only:
             review_confidence = ("provider_suggestion", "ambiguous_name",
-                                 "filename_only", "multi_disc")
+                                 "filename_only", "multi_disc", "embedded_title_id", "switch_review")
             rows = [row for row in rows if row.get("confidence") in review_confidence
                     or any(member.get("confidence") in review_confidence
                            for member in (row.get("disc_group") or {}).get("members", []))]
@@ -1827,6 +1824,11 @@ class LibraryOrganizer:
                 "disc_group": str((row.get("disc_group") or {}).get("id") or ""),
             })
             confidence = str(row.get("confidence") or "")
+            if ((row.get("switch") or {}).get("requires_review")
+                    and confidence != "manual"):
+                blocked.append({"identity_id": row.get("identity_id"),
+                                "reason": "Review conflicting or ambiguous Switch metadata before renaming"})
+                continue
             if confidence not in ("dat_verified", "manual"):
                 continue
             slug = str(row.get("platform") or "")

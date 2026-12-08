@@ -22,6 +22,7 @@ Three are implemented:
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import logging
 import os
 import re
@@ -29,7 +30,7 @@ import hashlib
 import json
 import threading
 import time
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -146,6 +147,9 @@ class Game:
     media_status: str = ""
     media_missing: tuple[str, ...] = ()
     scan_generation: str = ""
+    # Optional local Switch identity evidence; unrelated backends allocate no
+    # per-game dictionary, and evidence is not part of a game's hash/equality.
+    switch: dict | None = field(default=None, compare=False, hash=False, repr=False)
 
 
 # Budget for the background shelf fetch. Nothing waits on it, so it is
@@ -746,6 +750,53 @@ class FolderLibrary:
         self._config_revision = ""
         self._scan_lock = threading.Lock()
         self._force_scan = False
+        self._switch_identifier = None
+        self._switch_revision = None
+        self._switch_cache = OrderedDict()
+
+    def bind_switch_identification(self, identifier, *, revision=None) -> None:
+        """Use the service's shared catalogue/keys without storing either here."""
+        with self._snapshot_lock:
+            self._switch_identifier = identifier
+            self._switch_revision = revision
+            self._switch_cache.clear()
+
+    def _switch_fields(self, path: Path, platform) -> tuple[str, dict | None]:
+        if (self._switch_identifier is None or platform is None
+                or platform.slug != "switch"
+                or path.suffix.lower() not in {".nsp", ".nsz", ".xci", ".xcz"}):
+            return "", None
+        try:
+            stamp = path.stat()
+            key = (str(path), stamp.st_dev, stamp.st_ino, stamp.st_size,
+                   stamp.st_mtime_ns, stamp.st_ctime_ns,
+                   self._switch_revision() if self._switch_revision else None)
+            with self._snapshot_lock:
+                if key in self._switch_cache:
+                    cached_at, value = self._switch_cache[key]
+                    if time.monotonic() - cached_at < self.SNAP_TTL:
+                        self._switch_cache.move_to_end(key)
+                        return value
+                    del self._switch_cache[key]
+                result = self._switch_identifier(path)
+                evidence = {name: result.get(name) for name in (
+                    "title_id", "base_title_id", "kind", "source", "identity_scope",
+                    "metadata_status", "metadata_complete", "requires_review",
+                    "filename_conflict", "file_version", "version_source",
+                    "checksum_verified", "details")}
+                title = result.get("title")
+                name = (str(getattr(title, "name", "") or "")
+                        if not result.get("requires_review") and result.get("source")
+                        in {"ticket", "nca_header", "cnmt", "filename"} else "")
+                value = (name, evidence)
+                self._switch_cache[key] = (time.monotonic(), value)
+                while len(self._switch_cache) > 512:
+                    self._switch_cache.popitem(last=False)
+                return value
+        except (OSError, ValueError):
+            # The inventory survives a disappeared/unreadable file; the next
+            # scan can retry it. Do not cache failures or expose private paths.
+            return "", None
 
     def bind_catalog(self, catalog, source_id: str, config_revision: str) -> None:
         """Opt this source into durable scan generations."""
@@ -1039,9 +1090,11 @@ class FolderLibrary:
     def _folder_game(self, item_id: str, path: Path, locator: str,
                      platform, run_id: str, *, media_files=(), media_status="",
                      media_missing=()) -> dict:
+        switch_name, switch = self._switch_fields(path, platform)
         return {
             "id": item_id,
-            "name": path.stem if path.is_file() else path.name,
+            "name": switch_name or (path.stem if path.is_file() else path.name),
+            "switch": switch,
             "platform": platform.name if platform else "",
             "platform_slug": platform.slug if platform else "",
             "extension": path.suffix.lower() if path.is_file() else "",
@@ -1203,9 +1256,11 @@ class FolderLibrary:
                 display_platform = (inferred.name
                                    if inferred and (declared or root_platform)
                                    else fallback)
+                switch_name, switch = self._switch_fields(path, inferred)
                 out.append(Game(
                     id=str(path),
-                    name=path.name if path.is_dir() else path.stem,
+                    name=switch_name or (path.name if path.is_dir() else path.stem),
+                    switch=switch,
                     platform=display_platform,
                     # Free here, where every other backend has to be asked
                     # for it: the walk is over real files.
@@ -1222,6 +1277,8 @@ class FolderLibrary:
         True rather than False for the same reason as Gaseous: nothing failed,
         and reporting failure would mark every successful import as half-broken.
         """
+        with self._snapshot_lock:
+            self._switch_cache.clear()
         if self.durable_scan:
             self._catalog.invalidate_scan(self._source_id)
             self._force_scan = True

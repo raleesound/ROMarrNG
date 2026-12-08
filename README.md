@@ -624,6 +624,7 @@ request actually came through it.
 | `COMPRESSATORIUM_API_KEY` | no | Bearer token, when Compressatorium has `COMPRESSATORIUM_ENABLE_AUTH=true` |
 | `TITLED_NAMES` | no | `1` loads Switch title names from TitleDB — a 65-95MB region file, cached on disk, costing seconds of parse and a few hundred MB of RAM. Off by default; the 1.7MB ID catalogue loads either way |
 | `TITLED_REGION` | no | Which TitleDB region file `TITLED_NAMES=1` loads (default `US.en`) |
+| `SWITCH_KEYS_PATH` | no | Optional local `prod.keys` for embedded Switch NCA identification and CNMT versions. Tickets work without keys. [Setup and supported formats](docs/SWITCH-IDENTIFICATION.md) |
 | `PUID` / `PGID` / `UMASK` / `TZ` | Docker | Process user, group, new-file permission mask, timezone |
 
 ¹ Not required for `LIBRARY_KIND=folder`, which needs only `LIBRARY_PATH`.

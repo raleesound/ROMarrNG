@@ -60,7 +60,7 @@ from . import hub  # ROM Hub bridge -- the Cartridge plugin layer
 from .dat import DatIndex, parse_dat
 from .dat_catalog import catalog_policy, dat_catalog_game, dat_catalog_page, dat_catalog_platforms
 from .decompress import run_batch as run_decompress_batch, scan_compressed
-from .titled import TitleDBIndex, build_index as build_titled_index, validate_switch_rom
+from .titled import TitleDBIndex, build_index as build_titled_index, identify_switch_rom
 from .downloaders import (
     CLIENT_TYPES, NZBGet, NzbgetConfig, SABnzbd, SabConfig, build_client,
     hand_off_with_id, match_queue_item, matching_queue_items, merge_secrets, pick_client, redact,
@@ -987,6 +987,9 @@ class ROMarr:
         # Kept so reload_libraries can seed from the environment on first run
         # without the caller having to hand it back in.
         self._env = e
+        # User-provided keys stay a local file; never copy them into settings,
+        # API responses, shared metadata, or logs.
+        self._switch_keys_path = str(e.get("SWITCH_KEYS_PATH") or "").strip() or None
         self.prowlarr = Prowlarr(ProwlarrConfig(
             base_url=e.get("PROWLARR_URL", ""),
             api_key=e.get("PROWLARR_API_KEY", ""),
@@ -1020,6 +1023,11 @@ class ROMarr:
         # assigning both silently leaves whichever ran last -- the same
         # collision that forced library_view() to be renamed.
         self.game_library = build_library(e.get("LIBRARY_KIND", "romm"), e)
+        if callable(getattr(self.game_library, "bind_switch_identification", None)):
+            self.game_library.bind_switch_identification(
+                lambda path: identify_switch_rom(path, index=self.ensure_titled(),
+                                                 keys_path=self._switch_keys_path),
+                revision=lambda: id(self.titled))
         # Kept under the old name so the rest of the service, and anything that
         # already reads it, does not have to care which backend is attached.
         self.romm = self.game_library
@@ -1850,6 +1858,11 @@ class ROMarr:
                 continue
             backend = build_library_from_config(cfg)
             if backend is not None:
+                if callable(getattr(backend, "bind_switch_identification", None)):
+                    backend.bind_switch_identification(
+                        lambda path: identify_switch_rom(path, index=self.ensure_titled(),
+                                                         keys_path=self._switch_keys_path),
+                        revision=lambda: id(self.titled))
                 if callable(getattr(backend, "bind_catalog", None)):
                     source_id = str(cfg.get("id") or hashlib.sha256(
                         f"{cfg.get('type', '')}\0{cfg.get('path', '')}".encode()
@@ -3242,14 +3255,14 @@ class ROMarr:
             if hollow:
                 row["hollow"] = hollow
             if row.get("platform") == "switch":
-                catalogue = validate_switch_rom(row.get("filename", ""),
-                                               index=self.ensure_titled())
+                catalogue = identify_switch_rom(
+                    row.get("path", ""), filename=row.get("filename", ""),
+                    index=self.ensure_titled(), keys_path=self._switch_keys_path)
                 title = catalogue.pop("title", None)
                 catalogue["title"] = asdict(title) if title is not None else None
                 catalogue["checksum_verified"] = False
                 if catalogue.get("status") == "verified":
                     catalogue["status"] = "known_title_id"
-                    catalogue["details"] = "Title ID is in TitleDB; file bytes are not verified"
                 row["catalogue"] = catalogue
             rows.append(row)
         return {
@@ -3342,7 +3355,8 @@ class ROMarr:
                 if target_cfg.get("type") == "folder" else ""),
             translation=is_translation(source.name),
             rename=bool(self.store.settings.get("rename_on_import", True)),
-            switch_index=self.ensure_titled() if route_switch and platform.slug == "switch" else None,
+            switch_index=self.ensure_titled() if platform.slug == "switch" else None,
+            switch_keys_path=self._switch_keys_path,
             route_switch_catalog=route_switch,
             switch_updates_dir=str(self.store.settings.get("switch_updates_dir") or "Updates"),
             switch_dlc_dir=str(self.store.settings.get("switch_dlc_dir") or "DLC"))
@@ -3392,6 +3406,8 @@ class ROMarr:
                 "file": str(outcome.destination),
                 "verdict": status,
                 "forced": forced,
+                **({"catalogue": outcome.info["switch"]}
+                   if outcome.info.get("switch") else {}),
             })
 
         if imported and self.store.settings.get("rescan_after_import", True):
@@ -6388,7 +6404,8 @@ class ROMarr:
                     if target_cfg.get("type") == "folder" else ""),
                 translation=is_translation(queue_item.release if queue_item else name),
                 rename=bool(self.store.settings.get("rename_on_import", True)),
-                switch_index=self.ensure_titled() if route_switch and platform.slug == "switch" else None,
+                switch_index=self.ensure_titled() if platform.slug == "switch" else None,
+                switch_keys_path=self._switch_keys_path,
                 route_switch_catalog=route_switch,
                 switch_updates_dir=str(self.store.settings.get("switch_updates_dir") or "Updates"),
                 switch_dlc_dir=str(self.store.settings.get("switch_dlc_dir") or "DLC"))

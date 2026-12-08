@@ -65,6 +65,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Switch identification:** Read title IDs from inside NSP, NSZ, XCI and XCZ packages during local-library scans, manual scans, library organisation and import. Embedded tickets work without keys; an optional local `SWITCH_KEYS_PATH` enables encrypted NCA headers and CNMT versions. Show identity evidence and conflicts separately from checksum verification. See [Switch identification](docs/SWITCH-IDENTIFICATION.md).
+
 ### Security
 
 - Close authentication, TOTP, session revocation, configuration disclosure, restore, CSRF, TLS, and proxy identity gaps found in the 2026-11-09 audit.

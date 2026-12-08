@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 import io
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import os
 import re
 import shutil
@@ -23,7 +23,7 @@ import subprocess
 import tempfile
 import threading
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -184,6 +184,10 @@ class _Source:
             target.parent.mkdir(parents=True, exist_ok=True)
             self.copy(member, target)
 
+    def local_path(self, name: str) -> Path | None:
+        """A seekable local package, when this source already has one."""
+        return None
+
 
 def _output(destination):
     return nullcontext(destination) if hasattr(destination, "write") else open(destination, "wb")
@@ -318,6 +322,9 @@ class _PathSource(_Source):
     def _path(self, name):
         return self.path if self.path.is_file() else self.path / name
 
+    def local_path(self, name):
+        return self._path(name)
+
     def read(self, name):
         out = io.BytesIO()
         with source_file(self._path(name)) as source:
@@ -333,6 +340,55 @@ class _PathSource(_Source):
             size = os.fstat(source.fileno()).st_size
             return hash_stream(_BoundedReader(source, self.budget.member, budget=self.verification_budget),
                                suffix=Path(name).suffix, size=size)
+
+
+class _StagedSource(_Source):
+    """Reuse one bounded archive extraction for identification and publication."""
+
+    def __init__(self, original, staged):
+        self.original, self.staged = original, staged
+
+    def names(self):
+        return self.original.names()
+
+    def _source(self, name):
+        return self.staged.get(name, self.original)
+
+    def read(self, name):
+        return self._source(name).read(name)
+
+    def copy(self, name, destination):
+        return self._source(name).copy(name, destination)
+
+    def hashes(self, name):
+        return self._source(name).hashes(name)
+
+    def local_path(self, name):
+        return self._source(name).local_path(name)
+
+
+@contextmanager
+def _switch_import_source(source, chosen, platform):
+    """Stage only archived Switch packages, with no archive-controlled paths.
+
+    Random seeks in a compressed archive can repeatedly decompress gigabytes.
+    The normal bounded extraction is done once, its copy reused for DAT checks
+    and the final atomic publication, and the temporary files always removed.
+    """
+    packages = [name for name in chosen.members
+                if platform.slug == "switch"
+                and Path(name).suffix.lower() in (".nsp", ".xci", ".nsz", ".xcz")
+                and source.local_path(name) is None]
+    if not packages:
+        yield source
+        return
+    with tempfile.TemporaryDirectory(prefix="romarr-switch-") as directory:
+        staged = {}
+        for number, name in enumerate(packages):
+            path = Path(directory) / f"{number}{Path(name).suffix.lower()}"
+            source.copy(name, path)
+            staged[name] = _PathSource(path)
+        yield _StagedSource(source, staged)
 
 
 class MissingArchiveTool(Exception):
@@ -457,6 +513,7 @@ def import_rom(download: Path, platform: Platform, library_root: Path, *,
                layout: str = "flat", translation: bool = False,
                folder_name: str = "",
                rename: bool = False, switch_index=None,
+               switch_keys_path: str | Path | None = None,
                route_switch_catalog: bool = False,
                switch_updates_dir: str = "Updates",
                switch_dlc_dir: str = "DLC") -> list[ImportResult]:
@@ -496,112 +553,122 @@ def import_rom(download: Path, platform: Platform, library_root: Path, *,
 
     results: list[ImportResult] = []
     for chosen in chosen_sets:
-        verdict = verify_set(source, chosen.members, dats)
-        if require_verified and verdict.status != VERIFIED:
-            results.append(ImportResult(
-                False, None,
-                f"refused: {verdict.detail or verdict}",
-                verification=verdict))
-            continue
-
-        target_dir = platform_dir(library_root, platform,
-                                   layout=layout, translation=translation,
-                                   folder_name=folder_name)
-
-        if platform.slug == "switch" and route_switch_catalog:
-            # TitleDB classifies an ID read from the filename; it does not
-            # verify the package header or contents. This routing stays behind
-            # an explicit setting and never changes the reported DAT verdict.
-            try:
-                from .titled import validate_switch_rom
-                switch = validate_switch_rom(
-                    Path(chosen.primary).name, index=switch_index)
-                title = switch.get("title")
-                kind = str(getattr(title, "kind", "") or "")
-                subdir = (switch_updates_dir if kind == "update" else
-                          switch_dlc_dir if kind == "dlc" else "")
-                subdir = str(subdir or "").strip()
-                if (switch.get("status") == "verified"
-                        and kind in ("update", "dlc") and subdir
-                        and _canonical_component(subdir) == subdir
-                        and "/" not in subdir and "\\" not in subdir):
-                    target_dir = target_dir / subdir
-            except Exception as exc:
-                log.debug("Switch content routing skipped (%s)", type(exc).__name__)
-
         try:
-            with parent_fd(library_root, target_dir / ".check"):
-                pass
-        except (OSError, ValueError):
-            results.append(ImportResult(False, None, "unsafe library directory"))
-            continue
-
-        if chosen.preserve_paths:
-            results.append(_import_directory_set(
-                source, chosen, download, target_dir, library_root,
-                overwrite=overwrite, verdict=verdict))
-            continue
-
-        if not chosen.is_multi_file:
-            original_name = Path(chosen.primary).name
-            destination_name = original_name
-            if rename and verdict.status == VERIFIED and verdict.game:
-                component = _canonical_component(verdict.game)
-                if component:
-                    destination_name = component + Path(original_name).suffix
-            destination = target_dir / destination_name
-            if destination_name != original_name and target_dir.is_dir():
-                try:
-                    collision = next((p for p in target_dir.iterdir()
-                                      if p.name.casefold() == destination.name.casefold()
-                                      and p.name != original_name), None)
-                except OSError:
-                    collision = None
-                if collision is not None and collision != destination:
+            with _switch_import_source(source, chosen, platform) as import_source:
+                verdict = verify_set(import_source, chosen.members, dats)
+                if require_verified and verdict.status != VERIFIED:
                     results.append(ImportResult(
-                        False, collision,
-                        "canonical DAT name already exists; refusing to overwrite it",
+                        False, None,
+                        f"refused: {verdict.detail or verdict}",
                         verification=verdict))
                     continue
-            if destination.exists() and not overwrite:
-                results.append(
-                    ImportResult(False, destination, "already in the library"))
-                continue
-            try:
-                atomic_file(library_root, destination,
-                            lambda output: source.copy(chosen.primary, output),
-                            overwrite=overwrite)
-            except (OSError, ValueError, zipfile.BadZipFile) as exc:
-                results.append(ImportResult(False, destination, f"import failed: {exc}"))
-                continue
-            log.info("imported %s -> %s", chosen.primary, destination)
-            results.append(ImportResult(True, destination,
-                                        verification=verdict))
-            continue
 
-        # A digital set is named after the download, not its primary: every
-        # repack's installer is called setup.exe, and a library of
-        # directories all named "setup" is a library of nothing.
-        set_name = (download.stem if platform.media == "digital"
-                    else _set_name(chosen.primary))
-        destination = target_dir / set_name
-        members, seen = [], set()
-        for member in chosen.members:
-            name = Path(member.replace("\\", "/")).name
-            if not is_safe_name(name, destination) or name.casefold() in seen:
-                results.append(ImportResult(False, destination, f"two files in this download are both called {name!r}, or the name is unsafe"))
-                break
-            seen.add(name.casefold())
-            members.append((member, name))
-        else:
-            try:
-                atomic_directory(library_root, destination,
-                    lambda stage: source.copy_set(members, stage), overwrite=overwrite)
-                results.append(ImportResult(True, destination, verification=verdict))
-            except FileExistsError:
-                results.append(ImportResult(False, destination, "already in the library"))
-            except (OSError, ValueError, zipfile.BadZipFile) as exc:
-                results.append(ImportResult(False, destination, f"game import failed: {exc}"))
+                target_dir = platform_dir(library_root, platform,
+                                           layout=layout, translation=translation,
+                                           folder_name=folder_name)
+
+                switch, info = {}, {}
+                if platform.slug == "switch":
+                    from .titled import identify_switch_rom
+                    switch = identify_switch_rom(
+                        import_source.local_path(chosen.primary) or chosen.primary,
+                        filename=Path(chosen.primary).name, index=switch_index,
+                        keys_path=switch_keys_path)
+                    title = switch.get("title")
+                    info = {"switch": {**switch, "title": asdict(title) if title else None}}
+                    kind = str(switch.get("kind") or "")
+                    subdir = (switch_updates_dir if kind == "update" else
+                              switch_dlc_dir if kind == "dlc" else "")
+                    subdir = str(subdir or "").strip()
+                    # Metadata identity never changes the DAT verdict. Routing
+                    # still needs the user's opt-in, one content identity and
+                    # enough evidence to classify the package as a whole.
+                    known = (switch.get("status") == "verified" or
+                             (switch.get("metadata_status") == "identified" and
+                              switch.get("source") in ("cnmt", "nca_header")))
+                    if (route_switch_catalog and known and switch.get("routing_eligible")
+                            and kind in ("update", "dlc") and subdir
+                            and _canonical_component(subdir) == subdir
+                            and "/" not in subdir and "\\" not in subdir):
+                        target_dir = target_dir / subdir
+
+                try:
+                    with parent_fd(library_root, target_dir / ".check"):
+                        pass
+                except (OSError, ValueError):
+                    results.append(ImportResult(False, None, "unsafe library directory"))
+                    continue
+
+                if chosen.preserve_paths:
+                    results.append(replace(_import_directory_set(
+                        import_source, chosen, download, target_dir, library_root,
+                        overwrite=overwrite, verdict=verdict), info=info))
+                    continue
+
+                if not chosen.is_multi_file:
+                    original_name = Path(chosen.primary).name
+                    destination_name = original_name
+                    if (rename and verdict.status == VERIFIED and verdict.game
+                            and not switch.get("requires_review")):
+                        component = _canonical_component(verdict.game)
+                        if component:
+                            destination_name = component + Path(original_name).suffix
+                    destination = target_dir / destination_name
+                    if destination_name != original_name and target_dir.is_dir():
+                        try:
+                            collision = next((p for p in target_dir.iterdir()
+                                              if p.name.casefold() == destination.name.casefold()
+                                              and p.name != original_name), None)
+                        except OSError:
+                            collision = None
+                        if collision is not None and collision != destination:
+                            results.append(ImportResult(
+                                False, collision,
+                                "canonical DAT name already exists; refusing to overwrite it",
+                                verification=verdict))
+                            continue
+                    if destination.exists() and not overwrite:
+                        results.append(
+                            ImportResult(False, destination, "already in the library"))
+                        continue
+                    try:
+                        atomic_file(library_root, destination,
+                                    lambda output: import_source.copy(chosen.primary, output),
+                                    overwrite=overwrite)
+                    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+                        results.append(ImportResult(False, destination, f"import failed: {exc}"))
+                        continue
+                    log.info("imported %s -> %s", chosen.primary, destination)
+                    results.append(ImportResult(True, destination,
+                                                verification=verdict, info=info))
+                    continue
+
+                # A digital set is named after the download, not its primary: every
+                # repack's installer is called setup.exe, and a library of
+                # directories all named "setup" is a library of nothing.
+                set_name = (download.stem if platform.media == "digital"
+                            else _set_name(chosen.primary))
+                destination = target_dir / set_name
+                members, seen = [], set()
+                for member in chosen.members:
+                    name = Path(member.replace("\\", "/")).name
+                    if not is_safe_name(name, destination) or name.casefold() in seen:
+                        results.append(ImportResult(False, destination, f"two files in this download are both called {name!r}, or the name is unsafe"))
+                        break
+                    seen.add(name.casefold())
+                    members.append((member, name))
+                else:
+                    try:
+                        atomic_directory(library_root, destination,
+                            lambda stage: import_source.copy_set(members, stage), overwrite=overwrite)
+                        results.append(ImportResult(True, destination, verification=verdict, info=info))
+                    except FileExistsError:
+                        results.append(ImportResult(False, destination, "already in the library"))
+                    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+                        results.append(ImportResult(False, destination, f"game import failed: {exc}"))
+
+        except (OSError, ValueError, zipfile.BadZipFile) as exc:
+            results.append(ImportResult(False, None, f"import failed: {exc}"))
 
     return results
 

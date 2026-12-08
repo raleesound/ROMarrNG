@@ -28961,6 +28961,111 @@
       "translationHashes": {},
       "translationStatus": {},
       "translationReview": {}
+    },
+    "ui.embedded-title-id.26189bfa11": {
+      "source": "Embedded title ID",
+      "sourceHash": "26189bfa11089bd5bb377b0dc782a165afe1c18b117e558207783583cce24295",
+      "translations": {
+        "es": "ID del título integrado",
+        "zh-Hans": "内嵌游戏 ID",
+        "hi": "फ़ाइल में मौजूद शीर्षक ID",
+        "de": "Eingebettete Titel-ID",
+        "ja": "埋め込みタイトル ID",
+        "fr": "ID du titre intégré",
+        "pt-BR": "ID do título incorporado",
+        "ar": "معرّف اللعبة المضمّن",
+        "ko": "내장 타이틀 ID",
+        "zh-Hant": "內嵌遊戲 ID",
+        "vi": "ID tựa game nhúng",
+        "id": "ID judul tertanam"
+      },
+      "translationHashes": {},
+      "translationStatus": {},
+      "translationReview": {}
+    },
+    "ui.filename-title-id.4101806fdb": {
+      "source": "Filename title ID",
+      "sourceHash": "4101806fdb20a5727629792804026f24d408d998fc7706854318456b426c1a56",
+      "translations": {
+        "es": "ID del título en el nombre de archivo",
+        "zh-Hans": "文件名中的游戏 ID",
+        "hi": "फ़ाइल नाम में शीर्षक ID",
+        "de": "Titel-ID aus dem Dateinamen",
+        "ja": "ファイル名のタイトル ID",
+        "fr": "ID du titre dans le nom du fichier",
+        "pt-BR": "ID do título no nome do arquivo",
+        "ar": "معرّف اللعبة في اسم الملف",
+        "ko": "파일명의 타이틀 ID",
+        "zh-Hant": "檔名中的遊戲 ID",
+        "vi": "ID tựa game trong tên tệp",
+        "id": "ID judul dalam nama berkas"
+      },
+      "translationHashes": {},
+      "translationStatus": {},
+      "translationReview": {}
+    },
+    "ui.switch-identification.291dc80bef": {
+      "source": "Switch identification",
+      "sourceHash": "291dc80bef3fd01b531e6d77820f601e96d3ad3b39f244fd66e57b6b5c113443",
+      "translations": {
+        "es": "Identificación de Switch",
+        "zh-Hans": "Switch 游戏识别",
+        "hi": "Switch गेम की पहचान",
+        "de": "Switch-Erkennung",
+        "ja": "Switch ゲームの識別",
+        "fr": "Identification Switch",
+        "pt-BR": "Identificação do Switch",
+        "ar": "التعرّف على لعبة Switch",
+        "ko": "Switch 게임 식별",
+        "zh-Hant": "Switch 遊戲識別",
+        "vi": "Nhận dạng game Switch",
+        "id": "Identifikasi gim Switch"
+      },
+      "translationHashes": {},
+      "translationStatus": {},
+      "translationReview": {}
+    },
+    "ui.review-identification.110e7f3f71": {
+      "source": "Review identification",
+      "sourceHash": "110e7f3f71945cdb993ca8c8a7ce0c90908550576fe903555e1925550c9ce30d",
+      "translations": {
+        "es": "Revisar la identificación",
+        "zh-Hans": "检查识别结果",
+        "hi": "पहचान की समीक्षा करें",
+        "de": "Erkennung prüfen",
+        "ja": "識別結果を確認",
+        "fr": "Vérifier l’identification",
+        "pt-BR": "Revisar identificação",
+        "ar": "مراجعة التعرّف",
+        "ko": "식별 결과 검토",
+        "zh-Hant": "檢查識別結果",
+        "vi": "Kiểm tra kết quả nhận dạng",
+        "id": "Tinjau identifikasi"
+      },
+      "translationHashes": {},
+      "translationStatus": {},
+      "translationReview": {}
+    },
+    "ui.embedded-game-family.8c77ca6c66": {
+      "source": "Embedded game family",
+      "sourceHash": "8c77ca6c663d7038b93b8681a41cc3e27c8c83e3caad49875daaacff54f851d7",
+      "translations": {
+        "es": "Familia de juego integrada",
+        "zh-Hans": "内嵌游戏系列标识",
+        "hi": "फ़ाइल में मौजूद गेम परिवार",
+        "de": "Eingebettete Spielfamilie",
+        "ja": "埋め込みゲームファミリー",
+        "fr": "Famille de jeu intégrée",
+        "pt-BR": "Família de jogo incorporada",
+        "ar": "عائلة اللعبة المضمّنة",
+        "ko": "내장 게임 계열",
+        "zh-Hant": "內嵌遊戲系列識別",
+        "vi": "Nhóm game nhúng",
+        "id": "Keluarga gim tertanam"
+      },
+      "translationHashes": {},
+      "translationStatus": {},
+      "translationReview": {}
     }
   }
 }

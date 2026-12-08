@@ -214,8 +214,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # Private local key authenticating rename history stored on the shared
     # metadata mount. Generated on first use and never writable through config.
     "_organizer_journal_key": "",
-    # Switch update/DLC routing is explicit because TitleDB IDs come from
-    # filenames and do not verify package bytes.
+    # Switch update/DLC routing is explicit. Embedded or filename identity
+    # evidence does not replace verification of the complete package bytes.
     "switch_auto_route": False,
     "switch_updates_dir": "Updates",
     "switch_dlc_dir": "DLC",
