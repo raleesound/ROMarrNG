@@ -150,6 +150,13 @@ services:
       # TITLED_NAMES: "1"
       # TITLED_REGION: US.en
 
+      # Optional Switch keys: tickets can identify packages without keys.
+      # A compatible header key also opens encrypted NCA headers; reading CNMT
+      # versions needs matching content keys. Add the read-only mount below.
+      # This is read at startup, including on an existing installation.
+      # Setup and rescan instructions: docs/SWITCH-IDENTIFICATION.md
+      # SWITCH_KEYS_PATH: /run/secrets/switch-prod.keys
+
       LOG_LEVEL: INFO
 
     volumes:
@@ -163,6 +170,10 @@ services:
       # because you can read and back up ./config without asking Docker where
       # it put anything.
       - ./config:/config
+
+      # Optional existing Switch keys file, readable by PUID/PGID.
+      # Create the host file before enabling this read-only bind mount.
+      # - ./switch-prod.keys:/run/secrets/switch-prod.keys:ro
 
       # Your library root on the HOST.
       #

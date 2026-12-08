@@ -3473,6 +3473,67 @@ class ROMarr:
             note(str(game.name or ""), detected.slug)
         return present
 
+    def _present_switch_titles(self) -> dict[str, str]:
+        """Switch content labels from the complete cached library inventory.
+
+        A catalogue display name can replace a file's tagged name without
+        changing which package is present. Prefer the selected ID and version
+        retained by identification; never reconstruct ownership from a filename
+        that the same inspection found conflicting, ambiguous or family-only.
+        Generic catalogue/name-based ownership keeps using _present_titles.
+        """
+        from .collections import PRESENT_UNKNOWN
+        from .platforms import resolve
+
+        games, _at, error = self._library_cache
+        if games is None or getattr(self, "_library_partial", False) or error:
+            self._presence_complete = False
+            return {}
+        self._presence_complete = True
+
+        present: dict[str, str] = {}
+        for game in games:
+            platform = resolve(str(game.platform_slug or game.platform or ""))
+            if platform is None or platform.slug != "switch":
+                continue
+            evidence = getattr(game, "switch", None)
+            if isinstance(evidence, dict) and evidence:
+                if (evidence.get("requires_review")
+                        or evidence.get("identity_scope") != "content"
+                        or evidence.get("metadata_status") in ("ambiguous", "invalid", "unavailable")):
+                    continue
+                source = str(evidence.get("source") or "")
+                if source not in ("ticket", "nca_header", "cnmt", "filename"):
+                    continue
+                if source != "filename" and evidence.get("metadata_status") != "identified":
+                    continue
+                title_id = str(evidence.get("title_id") or "").strip().lower()
+                if not re.fullmatch(r"[0-9a-f]{16}", title_id):
+                    continue
+                label = f"[{title_id}]"
+                version = evidence.get("file_version")
+                if (type(version) is int and 0 <= version <= 0xFFFFFFFF
+                        and evidence.get("version_source") in ("cnmt", "filename")):
+                    label += f" [v{version}]"
+                # Identity and version presence do not establish ROM integrity.
+                present[label] = PRESENT_UNKNOWN
+                continue
+
+            # Older durable rows and external backends have no Switch evidence.
+            # Preserve their existing labels, and recover a tagged local basename
+            # only when a resolved display name no longer carries the tag.
+            name = str(game.name or "")
+            if name:
+                present[name] = PRESENT_UNKNOWN
+            if not re.search(r"\[[0-9a-f]{16}\]", name, re.I):
+                locator = str(getattr(game, "locator", "") or getattr(game, "path", "") or "")
+                basename = locator.replace("\\", "/").rsplit("/", 1)[-1]
+                if ("\x00" not in basename and Path(basename).suffix.lower()
+                        in (".nsp", ".nsz", ".xci", ".xcz")
+                        and re.search(r"\[[0-9a-f]{16}\]", basename, re.I)):
+                    present[basename] = PRESENT_UNKNOWN
+        return present
+
     def catalog_options(self) -> dict:
         """Catalog coverage for the guided, platform-first list browser."""
         from .dat_catalog import dat_catalog_platforms
@@ -3746,7 +3807,7 @@ class ROMarr:
         from .dat_catalog import platform_for_dat_name
         from .titled import SWITCH_COLLECTION, collection_plan as switch_plan
         if dat_name == SWITCH_COLLECTION:
-            present = self._present_titles("switch")
+            present = self._present_switch_titles()
             if not getattr(self, "_presence_complete", False):
                 return {"error": "Library inventory is still loading or incomplete. "
                                  "Wait for a complete scan before planning a set."}

@@ -8,6 +8,9 @@ maintained operator and contributor guides.
 
 - [Installation and operations](INSTALL.md): supported deployments, data paths,
   environment configuration, upgrades, backup, and rollback.
+- [Nintendo Switch identification](SWITCH-IDENTIFICATION.md): embedded title IDs
+  with or without keys, Docker/source setup, accepted keys, scan evidence,
+  update/DLC routing, and troubleshooting.
 - [OIDC authentication](oidc-authentication.md): provider setup, exact callback,
   verified-email admission, operator-session behavior, recovery, Apple, and
   troubleshooting.

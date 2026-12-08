@@ -913,7 +913,7 @@
   "ui.support-romarrng.1e9f02db81": "1e9f02db81fe85c5c7a6a25d4f79030609f5185fead1f57a1482e5699a8bc000",
   "ui.switch-title-id-does-not-match.6139b1a125": "6139b1a125f08960bb1128e7a0756d596feecfb20df59790cab8a035f789c9d6",
   "ui.switch-title-name-or-id.e23bdb071b": "e23bdb071b05eaa3affeb72f10aba0d74f41ccf626ed73ee5c41bc903520cf84",
-  "ui.switch-uses-catalogue-ids-and-filena.85023f8bfc": "85023f8bfcd099ddeef5e3a3ae578fdcdbeb078301aa602d0461b950d160b558",
+  "ui.switch-uses-catalogue-ids-and-filena.85023f8bfc": "23a666fb88a223b9a55ccc34eb081e19c4581cfa2270d944a930a9d57f91547e",
   "ui.switch-version-does-not-match.59307b8dc2": "59307b8dc20b8f83b089a5113933dbabc1b98013aaac5fcd8251c5b82d5ef4f5",
   "ui.sync-now.b5060fd171": "b5060fd1716625826920fe43b068db6c97d921a97d63a2f22957947f04fb14fe",
   "ui.synced.5da22fe4f7": "5da22fe4f7ac1d40a15e2d1c3770f98e5344a0d3118d34feb7466e265224d048",
@@ -1361,5 +1361,8 @@
   "ui.filename-title-id.4101806fdb": "4101806fdb20a5727629792804026f24d408d998fc7706854318456b426c1a56",
   "ui.switch-identification.291dc80bef": "291dc80bef3fd01b531e6d77820f601e96d3ad3b39f244fd66e57b6b5c113443",
   "ui.review-identification.110e7f3f71": "110e7f3f71945cdb993ca8c8a7ce0c90908550576fe903555e1925550c9ce30d",
-  "ui.embedded-game-family.8c77ca6c66": "8c77ca6c663d7038b93b8681a41cc3e27c8c83e3caad49875daaacff54f851d7"
+  "ui.embedded-game-family.8c77ca6c66": "8c77ca6c663d7038b93b8681a41cc3e27c8c83e3caad49875daaacff54f851d7",
+  "ui.route-switch-updates-and-dlc-by-titl.5147945bf6": "5147945bf6022f838e559d3a8a10ea80d9a58cdd4721b9be240e0e2bd0ade1b8",
+  "ui.reads-embedded-switch-ids-and-versio.3430617925": "0b1c7a5fbd074e6a5e2610780f5fe61b14d4ddb65ad740a0eaa3684d50b75870",
+  "ui.switch-reads-embedded-ids-and-versio.545318b12c": "545318b12c31671e4d6c4521f307c4e34fcf24a1318e2774a92677c49072e64c"
 }

@@ -4200,8 +4200,8 @@ RENDER.media=()=>settingsPage('Media Management',
      +'&lt;root&gt;/&lt;platform&gt;/&lt;rom&gt;; Structure B adds a roms/ level. '
      +'Per-library overrides live on the Libraries page.')
   +chk('rename_on_import','Rename on import',SETTINGS.rename_on_import)
-  +chk('switch_auto_route','Route Switch updates and DLC by TitleDB filename ID',SETTINGS.switch_auto_route)
-  +`<div class="help" style="margin:-6px 0 12px">Switch IDs and version numbers come from the filename and TitleDB. They classify a likely base game, update or DLC; they do not verify the package bytes. When enabled, only TitleDB identified updates and DLC are routed to the folders below.</div>`
+  +chk('switch_auto_route',interfaceMarkup('ui.route-switch-updates-and-dlc-by-titl.5147945bf6'),SETTINGS.switch_auto_route)
+  +`<div class="help" style="margin:-6px 0 12px" data-i18n-key="ui.reads-embedded-switch-ids-and-versio.3430617925">Reads embedded Switch IDs and versions when available, with filename fallback and TitleDB lookup. Optional keys enable encrypted metadata. Identification does not verify package bytes. Routing requires one update or DLC, with complete embedded metadata or corroborated filename evidence and no conflicts.</div>`
   +fld('switch_updates_dir','Switch updates folder',SETTINGS.switch_updates_dir||'Updates')
   +fld('switch_dlc_dir','Switch DLC folder',SETTINGS.switch_dlc_dir||'DLC')
   +chk('overwrite_existing','Overwrite an existing file',SETTINGS.overwrite_existing)
@@ -5677,7 +5677,7 @@ RENDER.collections=async()=>{
       :'<div class="empty-cat"><b>No DAT loaded</b>'
        +'Point DAT_PATH at a directory of No-Intro or Redump DATs. Without one '
        +'there is no list of what a complete set contains.</div>')
-    +'<div id="cswitch" hidden><p class="help">Switch uses catalogue IDs and filename versions, not checksum verification. DAT region and translation controls do not apply. Name searches need TITLED_NAMES=1.</p>'
+    +'<div id="cswitch" hidden><p class="help" data-i18n-key="ui.switch-uses-catalogue-ids-and-filena.85023f8bfc">Switch compares catalogue IDs with embedded or filename IDs and available versions. This does not verify package bytes. DAT region and translation controls do not apply. Name searches need TITLED_NAMES=1.</p>'
     +'<label>Switch title name or ID <input id="csquery" placeholder="Title name or ID"></label>'
     +'<label> Include <select id="cskinds"><option value="base" data-i18n="ui.base-games.6462a63d20">Base games</option><option value="update" data-i18n="ui.updates.22e2bada8f">Updates</option><option value="dlc">DLC</option><option value="base,update,dlc" data-i18n="ui.all-three.10243133c1">All three</option></select></label>'
     +'<label><input type="checkbox" id="cslatest" checked> Latest listed version only</label></div>'
@@ -5874,7 +5874,7 @@ RENDER.organize=async()=>{
     +(!SETTINGS.metadata_path
       ?'<div class="panel-note panel-warn" style="margin-top:12px">Set a shared metadata root in <a href="#media">Media Management</a>. Mount it on each client and point ES-DE at its shared gamelists and media folders.</div>'
       :'')
-    +'<p class="help" style="margin:12px 0 8px">Switch title IDs and versions are read from filenames and TitleDB. They help group base games, updates and DLC, but do not verify the package bytes. Exact DAT checksums or a manual confirmation are required before ROMarr offers a rename.</p>'
+    +'<p class="help" style="margin:12px 0 8px" data-i18n-key="ui.switch-reads-embedded-ids-and-versio.545318b12c">Switch reads embedded IDs and versions when available, with filename fallback and TitleDB lookup. Optional keys enable encrypted metadata. Identification does not verify package bytes. An exact DAT checksum match or manual confirmation is required before a rename is offered.</p>'
     +'<div class="row" style="flex-wrap:wrap;gap:8px;align-items:center">'
     +'<select id="org-platform" aria-label="Platform">'+platformOptions+'</select>'
     +'<label class="help" style="margin:0"><input type="checkbox" id="org-review"> Needs review</label>'

@@ -73,6 +73,7 @@ full claim-by-claim evidence file.*
 
 - [How it works](#how-it-works)
 - [The tour](#the-tour) — every feature, what it is for, and what it looks like
+- [Nintendo Switch identification](#nintendo-switch-identification) — embedded title IDs, optional keys, and setup
 - [Requirements](#requirements)
 - [Installation](#installation) — [Docker](#docker) · [Docker Compose](#docker-compose) · [Proxmox LXC](#proxmox-lxc) · [Home Assistant](#home-assistant) · [Source](#from-source)
   - **[The full install guide](docs/INSTALL.md)** — every variable, backup, upgrade, rollback, troubleshooting
@@ -265,6 +266,27 @@ shelves — popular, new, upcoming — browsable onto a Request button, and the
 **Stats** page turns the history into numbers:
 
 ![Statistics from the live install: 860 grabs across ten indexers](docs/img/stats.png)
+
+### Nintendo Switch identification
+
+ROMarrNG can identify Switch games from metadata **inside NSP, NSZ, XCI and
+XCZ files**, even when the filename has no title ID. Local folder-library
+scans, Manual Import, Identify & Organize and download imports share this
+identification and show where the evidence came from.
+
+| Configuration | What can be identified |
+|---|---|
+| **Without keys** | Embedded tickets supply a title ID when present. Ticket-only XCI/XCZ results identify a game family. |
+| **With your own keys** | Set `SWITCH_KEYS_PATH` to read compatible encrypted NCA headers and supported CNMT manifests, including package versions. |
+
+Keys are optional; coverage depends on the package and the matching keys
+available. `TITLED_NAMES=1` adds human-readable names from TitleDB. Filename
+matching remains a labelled fallback, and conflicts are shown for review.
+Identification is separate from checksum verification and rename approval.
+
+The **[Switch identification guide](docs/SWITCH-IDENTIFICATION.md)** covers the
+support matrix, read-only Docker key mount, source installations, accepted keys,
+rescanning, update/DLC routing, compressed formats and troubleshooting.
 
 ### Notifications that explain themselves
 
@@ -624,7 +646,7 @@ request actually came through it.
 | `COMPRESSATORIUM_API_KEY` | no | Bearer token, when Compressatorium has `COMPRESSATORIUM_ENABLE_AUTH=true` |
 | `TITLED_NAMES` | no | `1` loads Switch title names from TitleDB — a 65-95MB region file, cached on disk, costing seconds of parse and a few hundred MB of RAM. Off by default; the 1.7MB ID catalogue loads either way |
 | `TITLED_REGION` | no | Which TitleDB region file `TITLED_NAMES=1` loads (default `US.en`) |
-| `SWITCH_KEYS_PATH` | no | Optional local `prod.keys` for embedded Switch NCA identification and CNMT versions. Tickets work without keys. [Setup and supported formats](docs/SWITCH-IDENTIFICATION.md) |
+| `SWITCH_KEYS_PATH` | no | Optional local keys file for encrypted Switch NCA headers and supported CNMT versions; embedded tickets work without keys when present. Read at startup, including existing installs. In Docker, mount read-only and use the container path. [Setup and supported formats](docs/SWITCH-IDENTIFICATION.md#configure-optional-keys) |
 | `PUID` / `PGID` / `UMASK` / `TZ` | Docker | Process user, group, new-file permission mask, timezone |
 
 ¹ Not required for `LIBRARY_KIND=folder`, which needs only `LIBRARY_PATH`.
@@ -1006,7 +1028,7 @@ The full list, including every way an install can fail to start, is in
 |---|---|---|
 | "Download path does not exist" | The client reports a path ROMarr cannot see | Match the container-side download path, or add a shared or client-specific mapping under Settings → Media Management |
 | Results found then refused | No download client for that protocol | Add a client for torrent and/or usenet — the Download Clients page names the gap |
-| Any environment change has no effect | The environment seeds on first run only; the Settings page is the authority after that | Change it on the Settings page |
+| Saved client, indexer or library environment changes have no effect | These settings are seeded on first run; the Settings page is the authority afterwards | Change them in Settings. Startup-only variables such as `SWITCH_KEYS_PATH` follow the [environment exceptions](docs/INSTALL.md#the-rule-that-catches-everyone) |
 | Container exits 1 with "romarr.json exists but cannot be read" | The state file is owned by a user the container does not run as | `chown -R` your PUID:PGID on the directory mounted at `/config` — do not delete the file |
 | Imported ROM never appears | Library rescan refused | RomM: grant the account task permission. Gaseous: see above |
 | ROM imports but will not play | Platform has no emulator core in the library's web player | Expected — the ROM is catalogued, not playable in-browser |

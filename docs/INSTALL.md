@@ -457,7 +457,8 @@ environment at any time:
 `ROMARR_PORT`, `ROMARR_HOST`, `ROMARR_DATA`, `ROMARR_PASSWORD`, `ROMARR_API_KEY`,
 `ROMARR_AUTH` and the SSO set, `ROMARR_SSL_CERT` / `ROMARR_SSL_KEY`,
 `ROMARR_PLAYERS`, `ROMARR_JSDOS_URL`, `ROMARR_EMULARITY_URL`, `LOG_LEVEL`,
-`DAT_PATH`, the `MOONLIGHT_*` and `WOLF_*` set, `STREAM_SERVER_URL`,
+`DAT_PATH`, `SWITCH_KEYS_PATH`, `TITLED_NAMES`, `TITLED_REGION`,
+the `MOONLIGHT_*` and `WOLF_*` set, `STREAM_SERVER_URL`,
 `GGREQUESTZ_URL`, `PUID`, `PGID`, `UMASK`, `TZ`.
 
 ROMarr does tell you about this in the one case where it can be certain: if
@@ -607,7 +608,15 @@ refused. The Download Clients page names any protocol left uncovered.
 | `DAT_PATH` | unset | A directory of No-Intro/Redump DATs. Point it at a directory holding **only** DATs. Pointed at a ROM library it used to hang startup for ten minutes; it now scans three levels deep, stops after 40,000 files, and says on the status page that it stopped early — which is a warning, not a working configuration. |
 | `TITLED_NAMES` | unset | Set to `1` to load Switch title names from TitleDB. This adds a 65–95 MB region file and uses more memory; basic title-ID validation is available without it. |
 | `TITLED_REGION` | `US.en` | Selects the TitleDB region file used when `TITLED_NAMES=1`. |
-| `SWITCH_KEYS_PATH` | unset | Optional local `prod.keys` file for encrypted Switch metadata. Embedded tickets work without it. In Docker, use a read-only mount and its container path. See [Switch identification](SWITCH-IDENTIFICATION.md). |
+| `SWITCH_KEYS_PATH` | unset | Optional local keys file for compatible encrypted Switch NCA headers and CNMT manifests. Read at startup, including existing installs. Embedded tickets work without it when present. In Docker, use a read-only mount and its container path. See [key setup](SWITCH-IDENTIFICATION.md#configure-optional-keys). |
+
+Switch package identification works without keys when readable tickets or
+unencrypted metadata are present. Supplying a header key broadens identification;
+reading encrypted package versions also needs matching content keys. The
+[Switch identification guide](SWITCH-IDENTIFICATION.md) includes the support
+matrix, Compose and source examples, scan refresh instructions, and failure
+diagnostics. TitleDB names and metadata identity remain separate from DAT
+checksum verification.
 
 Loaded DAT entries can also power SeerrNG's preservation catalog without IGDB
 credentials. Configure `DAT_PATH`; the contract advertises the supported

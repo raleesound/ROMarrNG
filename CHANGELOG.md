@@ -69,6 +69,10 @@
 
 - **Switch identification:** Read title IDs from inside NSP, NSZ, XCI and XCZ packages during local-library scans, manual scans, library organisation and import. Embedded tickets work without keys; an optional local `SWITCH_KEYS_PATH` enables encrypted NCA headers and CNMT versions. Show identity evidence and conflicts separately from checksum verification. See [Switch identification](docs/SWITCH-IDENTIFICATION.md).
 
+### Changed
+
+- **Switch documentation:** Expand the [identification guide](docs/SWITCH-IDENTIFICATION.md) with keyed/keyless support, Docker and source setup, accepted keys, scan refresh, versions, routing and troubleshooting. Add a prominent README section, configuration examples and matching interface help.
+
 ### Security
 
 - Close authentication, TOTP, session revocation, configuration disclosure, restore, CSRF, TLS, and proxy identity gaps found in the 2026-11-09 audit.
@@ -78,6 +82,7 @@
 
 ### Fixed
 
+- **Switch Collections:** Preserve selected content IDs and known file versions when TitleDB changes a game's display name, so owned packages remain visible to collection planning. Unknown versions and review-needed or family-only evidence do not become exact content/version matches.
 - Run Proxmox under a dedicated service account with read-only code; stage dependencies and roll back code coherently while preserving current state.
 - Update Playnite/LaunchBox records by stable identity and deduplicate batches; synchronize Home Assistant metadata and native-TLS health checks.
 - Isolate unit tests from live services and unattended background work.

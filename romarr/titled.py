@@ -648,7 +648,7 @@ def collection_plan(index: TitleDBIndex, present, *, query="", kinds="base",
                            "status": "unknown" if have else "missing",
                            "why": f"{title.kind}; " + (f"catalogue version {version}" if version is not None
                                                        else "version history unavailable")
-                                  + "; filename identity only, not checksum verification",
+                                  + "; identity and version evidence only, not checksum verification",
                            "discarded": [], "outside_preference": False,
                            "translation": False})
     have = sum(t["status"] != "missing" for t in titles)

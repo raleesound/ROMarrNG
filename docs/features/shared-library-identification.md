@@ -63,13 +63,30 @@ The per-game `metadata.json` sidecar uses the same versioned game document. It t
 | --- | --- | --- |
 | DAT checksum verified | File bytes match a loaded No-Intro or Redump entry | Yes |
 | Manually confirmed | The operator confirmed the canonical title | Yes |
-| TitleDB ID match | A 16-hex title ID in the filename is present in TitleDB | No, until manually confirmed |
+| Embedded Switch title ID | A supported ticket, NCA header or CNMT identifies the content | No, until manually confirmed |
+| TitleDB ID match | An embedded or filename-derived title ID is present in TitleDB | No, until manually confirmed |
 | Provider suggestion | A metadata provider found a likely title | No, until manually confirmed |
 | Filename only / ambiguous | No strong match was found | No, until manually confirmed |
 
-For Switch, ROMarr extracts the title ID and optional vNNNNN filename version, then uses TitleDB to classify a likely base title, update or DLC and compare a labeled version with the latest catalog version. An update or DLC can be routed under platform-specific Updates and DLC folders when **Route Switch updates and DLC by TitleDB filename ID** is enabled. Title IDs, version labels and routing do not verify package contents. A manual confirmation is required before a Switch file becomes eligible for a rename.
+For Switch, ROMarr first inspects metadata inside NSP, NSZ, XCI and XCZ files.
+Readable tickets work without keys; `SWITCH_KEYS_PATH` enables compatible
+encrypted NCA headers and CNMT manifests. CNMT supplies the package version
+when readable. Filename IDs and labelled versions remain fallbacks, and the
+catalog's latest version never fills in an unknown file version.
 
-The Switch catalog groups IDs by their shared base title ID. This identifies a likely family; it does not prove that the package contains the matching update or DLC.
+Results show whether an ID came from embedded metadata or the filename.
+Ticket-only cartridge results identify a game family, which may come from a
+bundled update. Conflicting IDs or versions are flagged for review and cannot
+silently authorize a rename. TitleDB membership and embedded IDs do not verify
+all package bytes; a rename still needs an exact DAT match or manual title
+confirmation, followed by preview and apply.
+
+Optional Switch update/DLC routing is controlled by `switch_auto_route` under
+**Settings → Media Management**, with `Updates` and `DLC` as the default
+subfolders. It requires suitable content evidence; ticket-only cartridge
+families and conflicting or mixed identities do not qualify automatically.
+The [Switch identification guide](../SWITCH-IDENTIFICATION.md) covers the exact
+routing rules, key setup, rescan steps, formats and troubleshooting.
 
 ## Frontends and requests
 

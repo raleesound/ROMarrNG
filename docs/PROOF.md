@@ -21,6 +21,14 @@ records the full local test run, packaged Hub/SeerrNG acquisition proof, and
 the hosted-check status at merge time. It does not replace the deployment gaps
 listed here.
 
+The [Switch identification guide](SWITCH-IDENTIFICATION.md) records the
+December 8, 2026 metadata-reader coverage and its limits. Evidence is synthetic
+container/crypto fixtures and integration tests, rather than a production
+ROM-compatibility claim: [reader tests](../tests/test_switch_metadata.py),
+[scan/import tests](../tests/test_switch_integration.py),
+[folder-library tests](../tests/test_switch_folder_library.py) and
+[collection-presence regressions](../tests/test_switch_collection_presence.py).
+
 | Claim | How it is proven | Evidence |
 |---|---|---|
 | Repository suite and upstream-backlog validation | CI runs the suite before image builds. The source-bound main-branch receipt for commit [`b4a181c`](https://github.com/snapetech-org/ROMarrNG/commit/b4a181ccc44658e6dc5bd127d7ad3bdeee2d50d2) recorded 2,320 passed cases, 2 skipped, and 1 network case deselected; the receipt reconciled to that exact commit before image validation | [main workflow run](https://github.com/snapetech-org/ROMarrNG/actions/runs/38323167185), [Docker workflow](../.github/workflows/docker.yml), [local validation procedure](development/validation-engine.md), and the dated [implementation report](UPSTREAM_IMPLEMENTATION_REPORT.md) |
