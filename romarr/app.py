@@ -7137,6 +7137,11 @@ def make_handler(service: ROMarr):
                     return self._json(404, {"error": "patch project not found"})
                 return self._json(200, public_project(
                     project, lambda p, v: _patch_base_available(service, p, v)))
+            if route.path == "/api/v1/integration/platforms":
+                # The same read-only directory as /api/platforms. SeerrNG needs
+                # it to offer systems and map catalog platforms, and the
+                # provider key must not need the main key to read it.
+                return self._json(200, service.platform_directory())
             if route.path == "/api/v1/integration/ping":
                 catalog = igdb_catalog_config(
                     service.store.list_items("metadata_providers")) is not None

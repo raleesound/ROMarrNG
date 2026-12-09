@@ -361,6 +361,23 @@ def test_seerrng_scoped_key_cannot_read_the_admin_api(server):
     assert get(base + "/api/v1/integration/ping?apikey=" + key)[0] == 401
 
 
+def test_seerrng_scoped_key_reads_the_platform_directory(server):
+    base, service = server
+    key = service.auth.integration_key
+    code, body, _ = get(base + "/api/platforms", key="testkey")
+    assert code == 200
+    expected = json.loads(body)
+    assert any(row["slug"] == "snes" for row in expected)
+    for path in ("/api/integration/seerrng/v1/platforms",
+                 "/api/v1/integration/platforms"):
+        code, body, _ = get(base + path, key=key)
+        assert code == 200
+        assert json.loads(body) == expected
+    # The admin route itself stays behind the main key.
+    assert get(base + "/api/platforms", key=key)[0] == 401
+    assert get(base + "/api/v1/integration/platforms")[0] == 401
+
+
 def test_seerrng_key_can_be_revealed_and_rotated_by_the_operator(server):
     base, service = server
     old = service.auth.integration_key

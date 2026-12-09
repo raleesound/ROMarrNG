@@ -44,6 +44,10 @@ entry includes the stable `slug`, display name, aliases, directory layout,
 media details, supported extensions, size limit, and playability information.
 Use aliases to map catalog platform names to ROMarrNG slugs. SeerrNG decides
 which systems are requestable and whether each belongs to Retro or Modern.
+The same directory is served inside the integration scope at
+`GET /api/integration/seerrng/v1/platforms` (legacy
+`GET /api/v1/integration/platforms`), so the SeerrNG provider key can read it;
+`/api/platforms` itself still requires the main key or a session.
 
 The ROMarrNG browser UI uses the same bounded catalog handlers at
 `/api/v1/catalog/...`. These aliases pass through the normal ROMarrNG session

@@ -63,6 +63,8 @@ DESCRIPTIONS: dict[str, tuple[str, str]] = {
     "/api/v1/integration/patches/search": ("GET", "Search translation, hack and improvement projects."),
     "/api/v1/integration/patches/projects/{projectId}": ("GET", "Read one patch project with its versions."),
     "/api/v1/integration/info": ("GET", "ROMarrNG service identity and external-platform capabilities."),
+    "/api/v1/integration/platforms": ("GET", "The platform directory from /api/platforms, readable with the SeerrNG provider key."),
+    "/api/integration/seerrng/v1/platforms": ("GET", "Every importable platform with its slug, aliases, media and playability, the same body as /api/platforms."),
     "/api/integration/seerrng/v1/ping": ("GET", "Canonical version and capability handshake for SeerrNG software requests."),
     "/api/integration/seerrng/v1/catalog/platforms": ("GET", "IGDB catalog platforms with stable numeric IDs."),
     "/api/integration/seerrng/v1/catalog/search": ("GET", "Search the configured IGDB catalog."),
