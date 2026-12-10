@@ -5,7 +5,8 @@ orders titles by how widely they were released. An operator can do better by
 naming the titles that sold best on each system: a seed file. ROMarrNG ships
 none. When `ROMARR_POPULAR_SEED` names a file, or a `popular_seed.json` sits
 next to this module (an image may bake one in), Popular lists the titles it
-names first. `ROMARR_POPULAR_SEED=off` ignores a bundled file.
+names first, and search lists them first within each match tier.
+`ROMARR_POPULAR_SEED=off` ignores a bundled file.
 
 The file is JSON::
 

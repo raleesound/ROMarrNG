@@ -164,7 +164,7 @@ def _regions(
 # One catalog row: its sort key (normalised title, platform slug, key), the
 # entry, the title as search ranks it (`_match_title`), its order within a
 # search tier (`_tier_order`) and its place in the Popular list
-# (`_popular_order`). The normalised title doubles as the plain substring
+# (`_popular_order`), both moved forward for a seeded title (`_seeded`). The normalised title doubles as the plain substring
 # haystack.
 _Row = tuple[str, str, str, DatCatalogEntry, str, int, int]
 _sort_key = itemgetter(0, 1, 2)
@@ -447,7 +447,8 @@ def _tier_order(variants: int, match_title: str) -> int:
     More DAT variants first (a title released in many regions and revisions
     is a bigger release than a one-off), then a shorter title. A title is far
     shorter than _TIER_SPAN, so this orders exactly as (-variants, length)
-    would, and the search sorts on a stored int rather than calling a key.
+    would, and the search sorts on a stored int rather than calling a key. A
+    title the popularity seed lists goes before these (`_seeded`).
     """
     return len(match_title) - variants * _TIER_SPAN
 
@@ -477,7 +478,7 @@ def _popular_order(releases: int, title: str, match_title: str) -> int:
 
 _LAST = 1 << 40
 # A seeded order is far below any unseeded one, and leaves room under each
-# seed place for the in-tier order (|_tier_order| < _SEED_STEP): sales-seeded
+# seed place for a row's own order (|_tier_order| < _SEED_STEP): sales-seeded
 # titles first, most sales first, then rank-seeded ones, lowest rank first.
 _SEED_STEP = 1 << 48
 _BY_SALES = -(1 << 100)
@@ -518,7 +519,8 @@ def _seed_key(match_title: str) -> str:
 
 
 def _seeded(rows: list[_Row], seed: tuple[SeedEntry, ...]) -> list[_Row]:
-    """`rows` with the titles `seed` lists moved to the head of Popular.
+    """`rows` with the titles `seed` lists moved to the head of Popular, and
+    ahead of the other titles in their search tier.
 
     A seed title matches the row with the same `_seed_key`. One with a
     subtitle the DATs leave off ("Street Fighter II: The World Warrior") that
@@ -529,7 +531,9 @@ def _seeded(rows: list[_Row], seed: tuple[SeedEntry, ...]) -> list[_Row]:
     VII (Disc 1)" from two DATs), only the one first in the unseeded order (the
     most retail releases) is seeded, so a game appears once at the top. A row
     Popular puts last (no retail dump, not one game) is never seeded. Rows the
-    seed places equally keep their unseeded order among themselves.
+    seed places equally keep their unseeded order among themselves. The one
+    seed place goes on both stored orders, so a search tier lists seeded titles
+    in Popular's seed order and nothing is looked up per query.
     """
     by_key: dict[str, list[int]] = {}
     for index, row in enumerate(rows):
@@ -549,8 +553,11 @@ def _seeded(rows: list[_Row], seed: tuple[SeedEntry, ...]) -> list[_Row]:
                 orders[best] = order
     if not orders:
         return rows
-    return [row[:6] + (row[6] + orders[index],) if index in orders else row
+    return [row[:5] + (row[5] + orders[index], row[6] + orders[index])
+            if index in orders else row
             for index, row in enumerate(rows)]
+
+
 _popular_key = itemgetter(6)
 
 
@@ -565,9 +572,11 @@ def _ranked(rows: list[_Row], needle: str, query: str) -> list[_Row]:
     substring search finds is still found.
 
     Relevance is in four tiers: the title is the query; the title starts with
-    it; it starts a word later in the title; it appears anywhere else. The DATs carry no popularity data, so within a
-    tier the nearest honest signal leads: how many variants (regions,
-    revisions) the DAT lists for the title, more first. Then a shorter title
+    it; it starts a word later in the title; it appears anywhere else. Within
+    a tier, titles the popularity seed lists lead, in the order Popular gives
+    them (`_seeded`). The DATs carry no popularity data, so for the rest the
+    nearest honest signal leads: how many variants (regions, revisions) the
+    DAT lists for the title, more first. Then a shorter title
     ("Halo" before "Halo 2 Multiplayer Map Pack"), then catalog order. Titles
     are normalised to lower-case words joined by single spaces, so a word
     boundary is a preceding space.
