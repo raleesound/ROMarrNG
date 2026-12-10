@@ -151,12 +151,90 @@ def test_seeded_popular_paging_is_exact(tmp_path, monkeypatch):
     assert pages[:20] == [f"Game {n:03}" for n in range(0, 60, 3)]
 
 
-def test_search_ignores_the_seed(tmp_path, monkeypatch):
-    dat = _named(_NES, *_CATALOG)
-    before, _ = dat_catalog_page([dat], query="a")
-    _seed(tmp_path, monkeypatch, {"platforms": {"nes": [{"title": "Pac-Man", "sales": 9}]}})
-    after, _ = dat_catalog_page([_named(_NES, *_CATALOG)], query="a")
-    assert [r["title"] for r in after] == [r["title"] for r in before]
+def _search(dats, query, **kwargs):
+    rows, _ = dat_catalog_page(dats, query=query, limit=50, **kwargs)
+    return [row["title"] for row in rows]
+
+
+# Unseeded, a "mario" search orders each tier by variants, then length.
+_MARIOS = ("Mario (USA)",
+           "Mario Party (USA)", "Mario Party (Europe)", "Mario Party (Japan)",
+           "Mario Golf (USA)", "Mario Golf (Europe)",
+           "Mario Kart (USA)", "Mario Clash (USA)", "Mario Bros. (USA)",
+           "Super Mario World (USA)", "Super Mario World (Europe)",
+           "Super Mario World (Japan)", "Super Mario World (Korea)",
+           "Dr. Mario (USA)")
+
+
+def test_seeded_titles_lead_their_search_tier(tmp_path, monkeypatch):
+    assert _search([_named(_SNES, *_MARIOS)], "mario") == [
+        "Mario", "Mario Party", "Mario Golf", "Mario Bros.", "Mario Kart",
+        "Mario Clash", "Super Mario World", "Dr. Mario"]
+    _seed(tmp_path, monkeypatch, {"platforms": {"snes": [
+        {"title": "Mario Clash", "rank": 1},
+        {"title": "Mario Bros.", "sales": 5},
+        {"title": "Mario Kart", "sales": 9},
+        {"title": "Dr. Mario", "sales": 100},
+    ]}})
+    assert _search([_named(_SNES, *_MARIOS)], "mario") == [
+        # The exact title stays first, though only others are seeded.
+        "Mario",
+        # Prefix tier: by sales, then rank, then the unseeded order.
+        "Mario Kart", "Mario Bros.", "Mario Clash", "Mario Party", "Mario Golf",
+        # Word tier: the best seller of all does not leave its tier.
+        "Dr. Mario", "Super Mario World"]
+
+
+def test_a_seeded_substring_match_stays_behind_the_better_tiers(tmp_path, monkeypatch):
+    _seed(tmp_path, monkeypatch, {"platforms": {"snes": [{"title": "Wario", "sales": 9}]}})
+    dat = _named(_SNES, "Wario (USA)", "Ario (USA)", "Bario Land (USA)",
+                 "Bario Land (Europe)", "Super Ario (USA)")
+    assert _search([dat], "ario") == ["Ario", "Super Ario", "Wario", "Bario Land"]
+
+
+def test_a_seed_title_lifts_one_row_in_search(tmp_path, monkeypatch):
+    _seed(tmp_path, monkeypatch, {"platforms": {"snes": [
+        {"title": "Final Fantasy VII", "sales": 10}]}})
+    dat = _named(_SNES, "Final Fantasy VII (USA) (Disc 1)", "Final Fantasy VII (Japan) (Disc 1)",
+                 "Final Fantasy VII (Europe)", "Final Fantasy Tactics (USA)",
+                 "Final Fantasy Tactics (Europe)", "Final Fantasy Tactics (Japan)")
+    assert _search([dat], "final fantasy") == [
+        "Final Fantasy VII (Disc 1)", "Final Fantasy Tactics", "Final Fantasy VII"]
+
+
+def test_equal_seed_places_keep_the_search_order(tmp_path, monkeypatch):
+    _seed(tmp_path, monkeypatch, {"platforms": {"snes": [
+        {"title": "Mario Clash", "sales": 5}, {"title": "Mario Golf", "sales": 5},
+        {"title": "Mario Bros.", "sales": 5}]}})
+    # Prototypes count as variants in search, not in Popular: search keeps its own.
+    dat = _named(_SNES, *_MARIOS, "Mario Clash (USA) (Proto 1)", "Mario Clash (USA) (Proto 2)")
+    assert _search([dat], "mario")[1:5] == [
+        "Mario Clash", "Mario Golf", "Mario Bros.", "Mario Party"]
+
+
+def test_seeded_search_paging_is_exact(tmp_path, monkeypatch):
+    _seed(tmp_path, monkeypatch, {"platforms": {"nes": [
+        {"title": f"Game {n:03}", "sales": 1000 + n} for n in range(0, 60, 3)]}})
+    dat = _named(_NES, *(f"Game {n:03} (USA)" for n in range(60)))
+    pages, offset = [], 0
+    while offset is not None:
+        rows, offset = dat_catalog_page([dat], query="game", limit=7, offset=offset)
+        pages.extend(row["title"] for row in rows)
+    assert len(pages) == 60 == len(set(pages))
+    assert pages[:20] == [f"Game {n:03}" for n in range(57, -1, -3)]
+
+
+@pytest.mark.parametrize("setting", ["off", "absent", "malformed"])
+def test_without_a_usable_seed_search_is_unchanged(tmp_path, monkeypatch, setting):
+    queries = ("mario", "super mario", "ario", "r", "the mario")
+    expected = [_search([_named(_SNES, *_MARIOS)], q) for q in queries]
+    if setting == "malformed":
+        _seed(tmp_path, monkeypatch, "{not json")
+    else:
+        monkeypatch.setenv("ROMARR_POPULAR_SEED",
+                           "off" if setting == "off" else str(tmp_path / "absent.json"))
+    dat = _named(_SNES, *_MARIOS)
+    assert [_search([dat], q) for q in queries] == expected
 
 
 @pytest.mark.parametrize("document", [

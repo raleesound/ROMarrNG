@@ -134,7 +134,9 @@ spells the same game: articles, punctuation, accents, "&"/"and", roman
 numerals, "Version", a first-disc marker and long-vowel romanisation are
 ignored, and the seed's `aliases` map covers names a DAT gives differently.
 The format is in `romarr/popular_seed.py`. A missing or unreadable seed logs
-one warning and leaves browse as above. Search ignores the seed.
+one warning and leaves browse and search as without a seed. In search the
+seed only breaks ties: within each match tier, seeded titles come first, in
+the same seed order, ahead of titles with more variants.
 
 `GET /catalog/dat/platforms` uses the same configured region preference as
 browse and detail, so its game counts agree with the catalog SeerrNG can show.
