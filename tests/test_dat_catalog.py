@@ -347,6 +347,18 @@ def _dat(header: str, *titles: str):
     )
 
 
+def _released(header: str, **regions: int):
+    # A DAT where each title is dumped in that many regions: its `variants`.
+    names = ("USA", "Europe", "Japan", "Germany", "France", "Spain")
+    games = "".join(
+        f'<game name="{title.replace("_", " ")} ({names[n]})"/>'
+        for title, count in regions.items() for n in range(count)
+    )
+    return parse_dat(
+        f"<datafile><header><name>{header}</name></header>{games}</datafile>"
+    )
+
+
 def _titles(rows):
     return [(row["title"], row["platformOptions"][0]["key"]) for row in rows]
 
@@ -384,6 +396,31 @@ def test_search_keeps_plain_substring_matches_last():
     # Mid-word matches come last, shorter first within them as well.
     assert [title for title, _ in _titles(rows)] == [
         "Halo", "Halo Wars", "Big Halo", "Shalom", "Ahalon Quest",
+    ]
+
+
+def test_search_ranks_a_title_with_more_variants_first_within_a_tier():
+    # Tier 1 for "mario": the many-region release beats the shorter one-off.
+    dat = _released(_SNES, Mario_DX=1, Mario_Bros=3, Mario_Kart=2)
+    rows, _ = dat_catalog_page([dat], query="mario")
+    assert [title for title, _ in _titles(rows)] == [
+        "Mario Bros", "Mario Kart", "Mario DX",
+    ]
+
+
+def test_search_ranks_variants_within_the_exact_tier_too():
+    # Catalog order would put nes first; snes has more variants.
+    nes = _released(_NES, Halo=1)
+    snes = _released(_SNES, Halo=4)
+    rows, _ = dat_catalog_page([nes, snes], query="halo")
+    assert _titles(rows) == [("Halo", "snes"), ("Halo", "nes")]
+
+
+def test_variants_never_lift_a_title_out_of_its_tier():
+    dat = _released(_SNES, Super_Halo=6, Nachalo=6, Halo_2600=1)
+    rows, _ = dat_catalog_page([dat], query="halo")
+    assert [title for title, _ in _titles(rows)] == [
+        "Halo 2600", "Super Halo", "Nachalo",
     ]
 
 
@@ -440,3 +477,99 @@ def test_an_empty_query_keeps_catalog_order():
     ranked, next_offset = dat_catalog_page([dat], query="halo", limit=4)
     assert len(ranked) == 4
     assert next_offset is None
+
+
+def test_search_ignores_a_leading_article_in_the_title_and_the_query():
+    dat = _dat(_SNES, "Legend of Zelda, The", "Zelda II", "Zeldaesque",
+               "Legend of Zelda 2",
+               "Legend of Zelda, The - A Link to the Past",
+               "A Boy and His Blob", "Gun, A Love Story")
+    by_query = {
+        query: [title for title, _ in _titles(dat_catalog_page([dat], query=query)[0])]
+        for query in ("zelda", "legend of zelda", "The Legend of Zelda",
+                      "boy", "a boy and his blob", "a love story")
+    }
+    # Without its ", The", "Legend of Zelda" meets "zelda" at a word: tier
+    # 2, below the titles that start with it. A query of the title, with or
+    # without its article, is an exact match.
+    assert by_query["zelda"] == [
+        "Zelda II", "Zeldaesque", "Legend of Zelda, The", "Legend of Zelda 2",
+        "Legend of Zelda, The - A Link to the Past",
+    ]
+    # Exact, so above the shorter "Legend of Zelda 2" that only starts with it.
+    assert by_query["legend of zelda"] == [
+        "Legend of Zelda, The", "Legend of Zelda 2",
+        "Legend of Zelda, The - A Link to the Past",
+    ]
+    assert by_query["The Legend of Zelda"] == by_query["legend of zelda"]
+    assert by_query["boy"] == ["A Boy and His Blob"]
+    assert by_query["a boy and his blob"] == ["A Boy and His Blob"]
+    # Only a leading article goes: ", A Love" is not the DAT's article form.
+    assert by_query["a love story"] == ["Gun, A Love Story"]
+
+    # The exact tier holds the stripped title: no variant count lifts a
+    # title that only starts with the query above it.
+    bigger = _released(_NES, Legend_of_Zelda_2=4)
+    rows, _ = dat_catalog_page([dat, bigger], query="the legend of zelda")
+    assert _titles(rows)[:2] == [
+        ("Legend of Zelda, The", "snes"), ("Legend of Zelda 2", "nes"),
+    ]
+
+
+def test_the_ranking_title_drops_only_a_leading_article():
+    from romarr.dat_catalog import _match_title
+
+    assert {
+        title: _match_title(title) for title in (
+            "Legend of Zelda, The - A Link to the Past",
+            "The Legend of Zelda - A Link to the Past",
+            "7th Guest, The (Disc 1)", "American Tail, An", "Bug's Life, A",
+            "A Boy and His Blob", "Gun, A Love Story", "Theme Park",
+            "Anarchy", "The", "An", "the the",
+        )
+    } == {
+        "Legend of Zelda, The - A Link to the Past": "legend of zelda a link to the past",
+        "The Legend of Zelda - A Link to the Past": "legend of zelda a link to the past",
+        "7th Guest, The (Disc 1)": "7th guest disc 1",
+        "American Tail, An": "american tail",
+        "Bug's Life, A": "bug s life",
+        "A Boy and His Blob": "boy and his blob",
+        "Gun, A Love Story": "gun a love story",
+        "Theme Park": "theme park",
+        "Anarchy": "anarchy",
+        "The": "the",
+        "An": "an",
+        "the the": "the",
+    }
+
+
+_RECALL_TITLES = (
+    "Legend of Zelda, The", "Legend of Zelda, The - A Link to the Past",
+    "The Legend of Zelda", "Zelda II", "A Boy and His Blob",
+    "American Tail, An", "Addams Family, The - Pugsley's Scavenger Hunt",
+    "7th Guest, The (Disc 1)", "Bug's Life, A", "Gun, A Love Story",
+    "Theme Park", "Anarchy", "An Untitled Story", "The", "Dragon Age - Nachalo",
+    "Halo", "Super Halo", "Mario Bros", "Dr. Mario", "Final Fantasy",
+)
+_RECALL_QUERIES = (
+    "zelda", "the legend", "zelda the", "legend of zelda the", "the",
+    "a", "an", "the zelda", "tail an", "american tail", "an american tail",
+    "the 7th guest", "guest the disc", "a life", "life a", "s life",
+    "family the", "the addams", "a boy", "boy", "a love", "the theme",
+    "theme", "e p", "halo", "mario", "an untitled", "untitled", "x",
+)
+
+
+def test_search_never_finds_less_than_a_plain_substring_search():
+    from romarr.dat_catalog import _normalise
+
+    dat = _dat(_SNES, *_RECALL_TITLES)
+    every, _ = dat_catalog_page([dat], limit=50)
+    for query in _RECALL_QUERIES:
+        needle = _normalise(query)
+        plain = {row["catalogId"] for row in every
+                 if needle in _normalise(row["title"])}
+        found, _ = dat_catalog_page([dat], query=query, limit=50)
+        ids = [row["catalogId"] for row in found]
+        assert len(ids) == len(set(ids)), query
+        assert plain <= set(ids), query
