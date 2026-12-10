@@ -122,6 +122,20 @@ programs do not count as retail dumps. Titles with none, cheat devices, "N in
 1" carts and the second and later discs of a set come after every other title.
 Titles a DAT names only by a 16-hex title ID are left out of browse and search.
 
+An operator can put the titles that actually sold first with a popularity
+seed: a JSON file of titles per platform, with unit sales or a rank. Set
+`ROMARR_POPULAR_SEED` to its path, or place it beside the `romarr` package as
+`romarr/popular_seed.json` (an image can bake one in; `ROMARR_POPULAR_SEED=off`
+ignores it). ROMarrNG ships none. Browse then lists the seeded titles of the
+selected platforms first, most sales first, then ranked titles, then
+everything else in the order above; a seeded title still never lifts a
+non-retail or not-one-game title. A seed title matches the DAT title that
+spells the same game: articles, punctuation, accents, "&"/"and", roman
+numerals, "Version", a first-disc marker and long-vowel romanisation are
+ignored, and the seed's `aliases` map covers names a DAT gives differently.
+The format is in `romarr/popular_seed.py`. A missing or unreadable seed logs
+one warning and leaves browse as above. Search ignores the seed.
+
 `GET /catalog/dat/platforms` uses the same configured region preference as
 browse and detail, so its game counts agree with the catalog SeerrNG can show.
 
