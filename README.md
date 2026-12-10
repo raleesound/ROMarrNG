@@ -374,7 +374,7 @@ or set a catalogue URL. Completeness is only what a project states. See the
 | `GET` | `/api/integration/seerrng/v1/patches/projects/{projectId}` | Read one project with its versions and whether each version's base game is in the library. |
 | `GET` | `/api/integration/seerrng/v1/catalog/dat/platforms` | List DAT-backed systems and unmatched DAT names. |
 | `GET` | `/api/integration/seerrng/v1/catalog/dat/search-page` | Search loaded DAT titles by name and optional system. |
-| `GET` | `/api/integration/seerrng/v1/catalog/dat/browse-page` | Browse loaded DAT titles alphabetically. |
+| `GET` | `/api/integration/seerrng/v1/catalog/dat/browse-page` | Browse loaded DAT titles, most widely released first. |
 | `GET` | `/api/integration/seerrng/v1/catalog/dat/games/{catalogKey}` | Read one DAT title by its stable catalog key. |
 | `POST` | `/api/v1/integration/requests` | Idempotently create a request using `externalRequestId`, `game`, `platform`, and optional IGDB or DAT identity. |
 | `GET` | `/api/v1/integration/requests/{externalRequestId}` | Read provider status, catalog identity, deliverability, and retry/cancel actions. |

@@ -1,4 +1,6 @@
-from romarr.dat import parse_dat
+import re
+
+from romarr.dat import base_title, parse_dat
 from romarr.dat_catalog import (
     dat_catalog_game,
     dat_catalog_page,
@@ -271,7 +273,7 @@ def test_a_stale_warm_up_never_replaces_the_catalog_of_a_newer_reload(monkeypatc
 
     # The newer catalog is still the cached one: searching it plans nothing.
     rows, _ = dat_catalog_page([new], policy=policy)
-    assert [row["title"] for row in rows] == ["Chrono Trigger", "Super Metroid"]
+    assert sorted(row["title"] for row in rows) == ["Chrono Trigger", "Super Metroid"]
     assert len(planned) == 1
 
 
@@ -458,7 +460,7 @@ def test_search_pages_exactly_across_tier_boundaries():
     assert pages == 5  # 19 rows in pages of four, the last one partial
 
 
-def test_an_empty_query_keeps_catalog_order():
+def test_an_empty_query_pages_every_row_once():
     dat = _dat(_SNES, "Halo 2", "Nachalo", "Halo", "Super Halo")
     expected = ["Halo", "Halo 2", "Nachalo", "Super Halo"]
     for query in ("", "   ", "--"):
@@ -573,3 +575,152 @@ def test_search_never_finds_less_than_a_plain_substring_search():
         ids = [row["catalogId"] for row in found]
         assert len(ids) == len(set(ids)), query
         assert plain <= set(ids), query
+
+
+def _named(header: str, *names: str):
+    # A DAT of these exact entry names, flags and all.
+    games = "".join(f'<game name="{name}"/>' for name in names)
+    return parse_dat(
+        f"<datafile><header><name>{header}</name></header>{games}</datafile>"
+    )
+
+
+_WIIU = "Nintendo - Wii U (Digital)"
+
+
+def test_a_bare_title_id_is_in_no_view():
+    dat = _named(_WIIU, "000500001f940e00 (Unknown)",
+                 "0005000c1f941200 (Unknown) (DLC)", "Mario Kart 8 (USA)",
+                 # Not a title ID: 15 hex, 17 hex, a word, and an ID with a name.
+                 "000500001f940e0 (Unknown)", "000500001f940e001 (Unknown)",
+                 "Grandmasterchess (USA)", "000500001f940e00 Remix (USA)",
+                 # All hex once normalised, so a title ID too.
+                 "Deadbeefcafe0000 (USA)", "000500001F940E00 (Unknown)")
+    everything, _ = dat_catalog_page([dat], limit=50)
+    titles = sorted(row["title"] for row in everything)
+    assert titles == [
+        "000500001f940e0", "000500001f940e00 Remix", "000500001f940e001",
+        "Grandmasterchess", "Mario Kart 8",
+    ]
+    for query in ("000500001f940e00", "0005000c1f941200", "1f94"):
+        rows, _ = dat_catalog_page([dat], query=query, limit=50)
+        assert all(not re.fullmatch(r"[0-9a-f]{16}", row["title"]) for row in rows)
+    assert dat_catalog_platforms([dat])["results"][0]["gameCount"] == 5
+
+
+def test_an_empty_query_lists_more_variants_first_then_shorter():
+    dat = _released(_SNES, Mario_DX=1, Super_Mario_World=3, Mario_Kart=2,
+                    Zelda=3, F_Zero=1)
+    rows, _ = dat_catalog_page([dat])
+    assert [row["title"] for row in rows] == [
+        "Zelda", "Super Mario World", "Mario Kart", "F Zero", "Mario DX",
+    ]
+
+
+def test_an_empty_query_breaks_ties_by_catalog_order_across_platforms():
+    nes = _dat(_NES, "Zelda", "Metroid")
+    snes = _dat(_SNES, "Zelda", "Contra")
+    rows, _ = dat_catalog_page([nes, snes])
+    assert _titles(rows) == [
+        ("Zelda", "nes"), ("Zelda", "snes"), ("Contra", "snes"),
+        ("Metroid", "nes"),
+    ]
+
+
+def test_popular_counts_only_retail_dumps_as_variants():
+    dat = _named(_NES, *(f"Homebrew Quest (World) (Proto {n})" for n in range(1, 9)),
+                 "Homebrew Quest (World)",
+                 "Contra (USA)", "Contra (Japan)",
+                 "Contra (USA) (Beta)", "Contra (USA) (Demo)")
+    rows, _ = dat_catalog_page([dat])
+    assert [(row["title"], row["dat"]["variants"]) for row in rows] == [
+        # Two retail dumps beat one; the reported count is still every dump.
+        ("Contra", 4), ("Homebrew Quest", 9),
+    ]
+    # Search still ranks on every dump: Homebrew Quest has more.
+    ranked, _ = dat_catalog_page([dat], query="o")
+    assert [row["title"] for row in ranked] == ["Homebrew Quest", "Contra"]
+
+
+_NOT_RELEASES = (
+    "Bugs Bunny (USA) (Proto)", "Bugs Bunny 2 (USA) (Proto 2)",
+    "Space Ace (USA) (Prototype)", "Alpha Zero (USA) (Beta 3)",
+    "Halo Two (USA) (Multiplayer Alpha)", "Nyght (World) (Alpha A)",
+    "Assassin (World) (Demo 1)", "All-Star (USA) (Trade Demo)",
+    "Chickens (World) (Auto Demo) (GBA Jam 2021)", "0 Story (Japan) (Taikenban)",
+    "Puyo (Japan) (Tentou Taikenban)", "Sledge 3D (USA) (Sample)",
+    "Mario Pinball (USA) (Kiosk, GameCube)", "Mario Kart DD (USA) (Debug)",
+    "Laaser Voley (Europe) (Pirate)", "[BIOS] Game Boy (World)",
+    "Bios Thing (Japan) (BIOS)", "Menu (Japan) (Program)",
+    "Checker (USA) (Test Program)", "DSP1 (World) (Enhancement Chip)",
+)
+_RELEASES = (
+    "Demolition Man (USA)", "Prototype (USA)", "Alpha Mission (USA)",
+    "Betrayal at Krondor (USA)", "Sample Game (USA) (Rev 1)",
+    "Pirates! (USA)", "Debugger Dan (Europe) (Unl)", "Biosphere (USA)",
+    "Program Kid (Japan) (En)", "Taikenban World (Japan)", "Demon Sword (USA)",
+    # A flag word must be a whole word inside the brackets.
+    "Words (USA) (Alphabet Edition)",
+)
+
+
+def test_dumps_flagged_as_not_a_release_sink_to_the_end_of_popular():
+    dat = _named(_NES, *_NOT_RELEASES, *_RELEASES)
+    rows, _ = dat_catalog_page([dat], limit=50)
+    titles = [row["title"] for row in rows]
+    releases = len(_RELEASES)
+    assert len(titles) == releases + len(_NOT_RELEASES)
+    assert sorted(titles[:releases]) == sorted(
+        base_title(name) for name in _RELEASES)
+    assert sorted(titles[releases:]) == sorted(
+        base_title(name) for name in _NOT_RELEASES)
+    # Search keeps them: they rank as they always did.
+    rows, _ = dat_catalog_page([dat], query="bugs bunny")
+    assert [row["title"] for row in rows] == ["Bugs Bunny", "Bugs Bunny 2"]
+
+
+def test_titles_that_are_not_one_game_sink_to_the_end_of_popular():
+    sinkers = ("Action Replay (Europe)", "GameShark 2 (USA)",
+               "Game Genie (USA)", "Code Breaker (USA)", "Xploder GB (Europe)",
+               "Super Game 4-in-1 (Asia)", "32 in 1 (Europe)", "52 IN 1 (USA)",
+               "Metal Gear Solid (USA) (Disc 2)", "Riven (USA) (Disc 5)",
+               "Big Set (USA) (Disc 12)")
+    keepers = ("Metal Gear Solid (USA) (Disc 1)", "Disc Station (Japan)",
+               "Replay (USA)", "Genie (USA)", "1 in 100 (USA)", "Win 1 (USA)",
+               "Breaker (USA)", "Shark (USA)")
+    dat = _named(_NES, *sinkers, *keepers)
+    rows, _ = dat_catalog_page([dat], limit=50)
+    titles = [row["title"] for row in rows]
+    assert sorted(titles[:len(keepers)]) == sorted(base_title(n) for n in keepers)
+    assert sorted(titles[len(keepers):]) == sorted(base_title(n) for n in sinkers)
+    # The sunk rows keep the Popular order among themselves.
+    assert titles[len(keepers):][:2] == ["32 in 1", "52 IN 1"]
+
+
+def test_a_title_with_no_retail_dump_sinks_below_a_sunk_title_with_one():
+    # Both sink; among the sunk rows a retail dump still counts, so a cheat
+    # cart sold in two regions stays above a title that never shipped.
+    dat = _named(_NES, "Abc (USA) (Proto)", "Abc (Europe) (Proto)",
+                 "Game Genie (USA)", "Game Genie (Europe)", "Contra (USA)")
+    rows, _ = dat_catalog_page([dat])
+    assert [row["title"] for row in rows] == ["Contra", "Game Genie", "Abc"]
+
+
+def test_popular_paging_is_exact_and_stable():
+    names = [f"Game {n:03} (USA)" for n in range(60)]
+    names += [f"Game {n:03} (Europe)" for n in range(0, 60, 3)]
+    names += [f"Proto {n} (USA) (Proto)" for n in range(7)]
+    names += ["Multi (USA) (Disc 1)", "Multi (USA) (Disc 2)"]
+    dat = _named(_SNES, *names)
+    whole, _ = dat_catalog_page([dat], limit=50)
+    whole += dat_catalog_page([dat], limit=50, offset=50)[0]
+    ids = [row["catalogId"] for row in whole]
+    assert len(ids) == len(set(ids)) == 60 + 7 + 2
+    for limit in (1, 7, 24, 50):
+        paged, offset = [], 0
+        while offset is not None:
+            page, offset = dat_catalog_page([dat], limit=limit, offset=offset)
+            paged += [row["catalogId"] for row in page]
+        assert paged == ids, limit
+    again, _ = dat_catalog_page([dat], limit=50)
+    assert [row["catalogId"] for row in again] == ids[:50]

@@ -74,7 +74,7 @@ DESCRIPTIONS: dict[str, tuple[str, str]] = {
     "/api/integration/seerrng/v1/catalog/games/{igdbId}": ("GET", "Read one IGDB title; an optional platformId returns its exact day-precision platform release date."),
     "/api/integration/seerrng/v1/catalog/dat/platforms": ("GET", "ROMarrNG DAT systems, title counts, and DAT names that could not be mapped to a supported platform."),
     "/api/integration/seerrng/v1/catalog/dat/search-page": ("GET", "Search the loaded DAT catalog by title with bounded cursor pagination."),
-    "/api/integration/seerrng/v1/catalog/dat/browse-page": ("GET", "Browse loaded DAT titles alphabetically with bounded offset pagination."),
+    "/api/integration/seerrng/v1/catalog/dat/browse-page": ("GET", "Browse loaded DAT titles, most widely released first, with bounded offset pagination."),
     "/api/integration/seerrng/v1/catalog/dat/games/{catalogKey}": ("GET", "Read one DAT title by its stable opaque catalog key."),
     "/api/integration/seerrng/v1/patches/search": ("GET", "Search translation, hack and improvement projects loaded from the local patch catalogue and the optional catalogue URL."),
     "/api/integration/seerrng/v1/patches/projects/{projectId}": ("GET", "Read one patch project with its versions, completeness, and whether each version's base game is in the library."),
@@ -98,7 +98,7 @@ DESCRIPTIONS: dict[str, tuple[str, str]] = {
                                                                   "day-precision platform release date."),
     "/api/v1/integration/catalog/dat/platforms": ("GET", "ROMarrNG DAT systems, title counts, and unmapped DAT names."),
     "/api/v1/integration/catalog/dat/search-page": ("GET", "Search the loaded DAT catalog by title."),
-    "/api/v1/integration/catalog/dat/browse-page": ("GET", "Browse loaded DAT titles alphabetically."),
+    "/api/v1/integration/catalog/dat/browse-page": ("GET", "Browse loaded DAT titles, most widely released first."),
     "/api/v1/integration/catalog/dat/games/{catalogKey}": ("GET", "Read one DAT title by its stable opaque catalog key."),
     "/api/v1/integration/library/lookup": ("POST", "Bounded title and platform "
                                              "lookup against the cached ROM library. "
