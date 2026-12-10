@@ -19,6 +19,7 @@ from operator import itemgetter
 from .collections import Policy, build_plan
 from .dat import Dat, Game, base_title
 from .platforms import PLATFORMS, Platform, resolve
+from .popular_seed import SeedEntry, load_popular_seed
 
 MAX_LIMIT = 50
 MAX_OFFSET = 10000
@@ -194,13 +195,15 @@ _NOT_ONE_GAME = re.compile(
 
 
 def _platform_rows(dats: tuple[Dat, ...], platform: Platform,
-                   regions: tuple[str, ...], policy: Policy | None) -> list[_Row]:
+                   regions: tuple[str, ...], policy: Policy | None,
+                   seed: tuple[SeedEntry, ...] = ()) -> list[_Row]:
     """The catalog rows one platform contributes, sorted.
 
     `dats` are the DATs that map to `platform`, in catalog order. Titles are
     deduplicated per (platform, title), so DATs of different platforms never
     affect each other: building one platform alone gives exactly the rows the
-    whole catalog would hold for it.
+    whole catalog would hold for it. `seed` is the platform's popularity seed
+    entries (`_seeded`).
     """
     rows: list[_Row] = []
     seen: set[str] = set()
@@ -239,6 +242,8 @@ def _platform_rows(dats: tuple[Dat, ...], platform: Platform,
             ), match_title, _tier_order(variants, match_title),
                 _popular_order(release_counts.get(group_key, 0), title,
                                match_title)))
+    if seed:
+        rows = _seeded(rows, seed)
     rows.sort(key=_sort_key)
     return rows
 
@@ -286,6 +291,8 @@ class _CatalogView:
             by_slug.setdefault(platform.slug, []).append(dat)
             self.platforms[platform.slug] = platform
         self.dats_by_slug = {slug: tuple(group) for slug, group in by_slug.items()}
+        # Read once per view: a reload or a settings change rereads the file.
+        self.seed = load_popular_seed()
         self.unmatched = sorted(unmatched, key=_normalise)
         self._rows: dict[str, list[_Row]] = {}
         self._subsets: OrderedDict[frozenset[str], list[_Row]] = OrderedDict()
@@ -307,7 +314,8 @@ class _CatalogView:
             rows = self._rows.get(slug)
             if rows is None:
                 rows = _platform_rows(self.dats_by_slug[slug], self.platforms[slug],
-                                      self.regions, self.policy)
+                                      self.regions, self.policy,
+                                      self.seed.get(slug, ()))
                 self._rows[slug] = rows
             return rows
 
@@ -451,7 +459,8 @@ _tier_key = itemgetter(5)
 def _popular_order(releases: int, title: str, match_title: str) -> int:
     """A row's place in the Popular list (an empty query), lowest first.
 
-    The DATs carry no popularity data, so Popular uses the search's in-tier
+    A title the popularity seed lists goes before these (`_seeded`). The DATs
+    carry no popularity data, so Popular uses the search's in-tier
     signal over every row: more variants first, then a shorter title. Only
     retail dumps count as variants here, so a homebrew title with thirty
     numbered prototypes does not outrank Super Mario Bros. 3. A title with no
@@ -467,6 +476,81 @@ def _popular_order(releases: int, title: str, match_title: str) -> int:
 
 
 _LAST = 1 << 40
+# A seeded order is far below any unseeded one, and leaves room under each
+# seed place for the in-tier order (|_tier_order| < _SEED_STEP): sales-seeded
+# titles first, most sales first, then rank-seeded ones, lowest rank first.
+_SEED_STEP = 1 << 48
+_BY_SALES = -(1 << 100)
+_BY_RANK = -(1 << 90)
+
+# Roman numerals as a sequel number; "I", "V" and "X" alone are as often a
+# letter ("Mega Man X", "Pokemon X"), so they are left alone.
+_ROMAN = {"ii": "2", "iii": "3", "iv": "4", "vi": "6", "vii": "7", "viii": "8",
+          "ix": "9", "xi": "11", "xii": "12", "xiii": "13", "xiv": "14",
+          "xv": "15", "xvi": "16", "xvii": "17", "xviii": "18", "xix": "19",
+          "xx": "20"}
+_SEED_FILLER = frozenset({"and", "version"})
+_DISC_ONE = re.compile(r" disc 1$")
+_LONG_VOWEL = re.compile(r"ou|uu")
+_SUBTITLE = re.compile(r"\s*(?::|\s[-\u2013\u2014]\s).*$")
+
+
+def _seed_key(match_title: str) -> str:
+    """A `_match_title` reduced to what a seed title and a DAT title share.
+
+    Seed lists and DATs spell one game differently: "Street Fighter II: The
+    World Warrior" and "Street Fighter II - The World Warrior", "Final Fantasy
+    VII" and "Final Fantasy 7", "Pokémon Red" and "Pokemon - Red Version",
+    "Sonic & Knuckles" and "Sonic and Knuckles". `_match_title` already drops
+    accents, punctuation and a leading article; this also reads a roman
+    numeral as its number, drops "and" and "version", and drops the "disc 1"
+    a multi-disc game's first disc carries (the later discs are not seeded).
+    The words are then joined without spaces, so "Romancing SaGa" meets
+    "Romancing Sa-Ga" and "Disney•Pixar" meets "Disney-Pixar", and a long
+    vowel is read short, so "Pro Yakyū" (accent dropped: "yakyu") meets the
+    DAT's "Pro Yakyuu". Both sides of a match go through this, so it can only
+    join spellings, never reorder anything.
+    """
+    joined = "".join(_ROMAN.get(word, word)
+                     for word in _DISC_ONE.sub("", match_title).split()
+                     if word not in _SEED_FILLER)
+    return _LONG_VOWEL.sub(lambda m: m.group()[0], joined)
+
+
+def _seeded(rows: list[_Row], seed: tuple[SeedEntry, ...]) -> list[_Row]:
+    """`rows` with the titles `seed` lists moved to the head of Popular.
+
+    A seed title matches the row with the same `_seed_key`. One with a
+    subtitle the DATs leave off ("Street Fighter II: The World Warrior") that
+    matches no row matches the row named by its main title ("Street Fighter
+    II"). The reverse, a DAT subtitle the seed leaves off, is not guessed:
+    "Resident Evil" must not take "Resident Evil - Code - Veronica X". When a
+    seed title matches several rows ("Final Fantasy VII" and "Final Fantasy
+    VII (Disc 1)" from two DATs), only the one first in the unseeded order (the
+    most retail releases) is seeded, so a game appears once at the top. A row
+    Popular puts last (no retail dump, not one game) is never seeded. Rows the
+    seed places equally keep their unseeded order among themselves.
+    """
+    by_key: dict[str, list[int]] = {}
+    for index, row in enumerate(rows):
+        if row[6] < _LAST // 2:
+            by_key.setdefault(_seed_key(row[4]), []).append(index)
+    orders: dict[int, int] = {}
+    for entry in seed:
+        order = (_BY_SALES - entry.sales * _SEED_STEP if entry.sales is not None
+                 else _BY_RANK + entry.rank * _SEED_STEP)
+        hits = [index for title in entry.titles
+                for index in (by_key.get(_seed_key(_match_title(title)))
+                              or by_key.get(_seed_key(_match_title(
+                                  _SUBTITLE.sub("", title))), ()))]
+        if hits:
+            best = min(hits, key=lambda index: rows[index][6])
+            if order < orders.get(best, 0):
+                orders[best] = order
+    if not orders:
+        return rows
+    return [row[:6] + (row[6] + orders[index],) if index in orders else row
+            for index, row in enumerate(rows)]
 _popular_key = itemgetter(6)
 
 

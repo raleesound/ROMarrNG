@@ -6,6 +6,15 @@ from collections import OrderedDict
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def no_popular_seed(monkeypatch, tmp_path):
+    # An image may bake a popularity seed into the package; tests that want one
+    # name it, so every other test sees the catalog's own Popular order.
+    import romarr.popular_seed
+    monkeypatch.delenv("ROMARR_POPULAR_SEED", raising=False)
+    monkeypatch.setattr(romarr.popular_seed, "BUNDLED_SEED", tmp_path / "no-seed.json")
+
+
 @pytest.fixture(scope="session", autouse=True)
 def disable_background_github_update_checks():
     """Keep disposable services from running background update checks during tests."""
