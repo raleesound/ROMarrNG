@@ -58,7 +58,9 @@ from .libraries import (
 from .clients import QBittorrent, QbitConfig, Romm, RommConfig
 from . import hub  # ROM Hub bridge -- the Cartridge plugin layer
 from .dat import DatIndex, parse_dat
-from .dat_catalog import catalog_policy, dat_catalog_game, dat_catalog_page, dat_catalog_platforms
+from .dat_catalog import (catalog_policy, dat_catalog_game, dat_catalog_page,
+                          dat_catalog_platforms, warm_dat_catalog,
+                          begin_dat_load)
 from .decompress import run_batch as run_decompress_batch, scan_compressed
 from .titled import TitleDBIndex, build_index as build_titled_index, identify_switch_rom
 from .downloaders import (
@@ -126,6 +128,7 @@ from .ui import login_page as ui_login_page
 from .ui import steam_result_page as ui_steam_result_page
 
 log = logging.getLogger(__name__)
+
 
 
 class BoundedThreadingHTTPServer(ThreadingHTTPServer):
@@ -2960,6 +2963,33 @@ class ROMarr:
         """How far the DAT scan is allowed to go. Overridable for testing."""
         return DAT_SCAN_DEPTH, DAT_SCAN_MAX_ENTRIES
 
+    def _warm_dat_catalog(self) -> None:
+        """Build the DAT catalog in the background after a reload.
+
+        Planning a full No-Intro/Redump set takes seconds. The catalog keeps
+        what it builds until the next reload, so paying for it here means the
+        first catalog search after a reload does not.
+        """
+        if not self.dats.dats:
+            return
+        dats = list(self.dats.dats)
+        regions = self.store.settings.get("preferred_regions")
+        if not isinstance(regions, list):
+            regions = None
+        policy = catalog_policy(self.store.settings)
+        # Numbered here, in reload order, not in the thread: a slow warm-up of
+        # an earlier load must not replace the catalog of a later one, even
+        # when a request built that catalog before any warm-up ran.
+        generation = begin_dat_load()
+
+        def warm() -> None:
+            try:
+                warm_dat_catalog(dats, regions, policy, generation=generation)
+            except Exception:  # noqa: BLE001 -- a request builds it instead
+                log.exception("DAT catalog warm-up failed")
+
+        threading.Thread(target=warm, name="dat-catalog-warm", daemon=True).start()
+
     def reload_dats(self, directory: str = "", *,
                     load_titled: bool = True) -> dict:
         """Load every DAT under `directory`.
@@ -3023,6 +3053,7 @@ class ROMarr:
             except (OSError, ValueError) as exc:
                 log.warning("could not read %s: %s", path, exc)
         log.info("loaded %d DAT(s) from %s", len(self.dats.dats), root)
+        self._warm_dat_catalog()
         result = {"loaded": len(self.dats.dats), "path": str(root),
                   "examined": len(found)}
         if stopped:

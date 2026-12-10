@@ -94,3 +94,247 @@ def test_catalog_policy_filters_strict_regions_and_selects_translation():
     translated, _ = dat_catalog_page([dat], query="Game", policy=selected)
     assert translated[0]["dat"]["entry"] == "Game (Japan) [T-De]"
     assert translated[0]["catalogId"] == rows[0]["catalogId"]
+
+
+# Every system header in the libretro No-Intro/Redump DAT set (60 files), and
+# the platform each must map to. Before three-character labels "Microsoft -
+# MSX" and "The 3DO Company - 3DO" stayed unmatched; nothing else may move.
+REAL_DAT_HEADERS = {
+    "Atari - 2600": "atari2600",
+    "Atari - 5200": "atari5200",
+    "Atari - 7800": "atari7800",
+    "Atari - 8-bit Family": "atari8bit",
+    "Atari - Jaguar CD": "atari-jaguar-cd",
+    "Atari - Jaguar": "jaguar",
+    "Atari - Lynx": "lynx",
+    "Atari - ST": "atari-st",
+    "Bandai - WonderSwan Color": "wonderswan-color",
+    "Bandai - WonderSwan": "wonderswan",
+    "Coleco - ColecoVision": "colecovision",
+    "Commodore - 64": "c64",
+    "Commodore - Amiga": "amiga",
+    "Commodore - CD32": "amiga-cd32",
+    "Commodore - VIC-20": "vic-20",
+    "GCE - Vectrex": "vectrex",
+    "Magnavox - Odyssey2": "odyssey-2-slash-videopac-g7000",
+    "Mattel - Intellivision": "intellivision",
+    "Microsoft - MSX": "msx",
+    "Microsoft - MSX2": "msx2",
+    "Microsoft - Xbox 360": "xbox360",
+    "Microsoft - Xbox": "xbox",
+    "Mobile - Palm OS": "palm-os",
+    "NEC - PC Engine - TurboGrafx 16": "turbografx16--1",
+    "NEC - PC Engine CD - TurboGrafx-CD": "turbografx-16-slash-pc-engine-cd",
+    "NEC - PC Engine SuperGrafx": "supergrafx",
+    "NEC - PC-FX": "pc-fx",
+    "Nintendo - Family Computer Disk System": "fds",
+    "Nintendo - Game Boy Advance": "gba",
+    "Nintendo - Game Boy Color": "gbc",
+    "Nintendo - Game Boy": "gb",
+    "Nintendo - GameCube": "ngc",
+    "Nintendo - Nintendo 3DS": "3ds",
+    "Nintendo - Nintendo 64": "n64",
+    "Nintendo - Nintendo DS": "nds",
+    "Nintendo - Nintendo Entertainment System": "nes",
+    "Nintendo - Super Nintendo Entertainment System": "snes",
+    "Nintendo - Virtual Boy": "virtualboy",
+    "Nintendo - Wii U (Digital)": "wiiu",
+    "Nintendo - Wii": "wii",
+    "Philips - CD-i": "philips-cd-i",
+    "SNK - Neo Geo CD": "neo-geo-cd",
+    "SNK - Neo Geo Pocket Color": "neo-geo-pocket-color",
+    "SNK - Neo Geo Pocket": "neo-geo-pocket",
+    "Sega - 32X": "sega32",
+    "Sega - Dreamcast": "dc",
+    "Sega - Game Gear": "gamegear",
+    "Sega - Master System - Mark III": "sms",
+    "Sega - Mega Drive - Genesis": "genesis-slash-megadrive",
+    "Sega - Mega-CD - Sega CD": "segacd",
+    "Sega - SG-1000": "sg1000",
+    "Sega - Saturn": "saturn",
+    "Sharp - X68000": "sharp-x68000",
+    "Sinclair - ZX Spectrum +3": "zxs",
+    "Sony - PlayStation 2": "ps2",
+    "Sony - PlayStation 3": "ps3",
+    "Sony - PlayStation Portable": "psp",
+    "Sony - PlayStation Vita": "psvita",
+    "Sony - PlayStation": "psx",
+    "The 3DO Company - 3DO": "3do",
+}
+
+
+def test_every_real_dat_header_maps_to_its_platform():
+    assert len(REAL_DAT_HEADERS) == 60
+    got = {name: getattr(platform_for_dat_name(name), "slug", None)
+           for name in REAL_DAT_HEADERS}
+    assert got == REAL_DAT_HEADERS
+
+
+def test_short_labels_match_whole_words_only():
+    # "msx" must not match inside "msx2", and a manufacturer alone is still
+    # not a system.
+    assert platform_for_dat_name("Microsoft - MSX2").slug == "msx2"
+    assert platform_for_dat_name("Microsoft - MSX (2024-01-01)").slug == "msx"
+    assert platform_for_dat_name("Sony") is None
+    assert platform_for_dat_name("Unknown MSXish Computer") is None
+
+
+def _system(name, *titles):
+    games = "".join(f'<game name="{title}"/>' for title in titles)
+    return parse_dat(f"<datafile><header><name>{name}</name></header>{games}</datafile>")
+
+
+def _count_plans(monkeypatch):
+    from romarr import dat_catalog
+    planned = []
+    real = dat_catalog.build_plan
+
+    def counting(dat, *args, **kwargs):
+        planned.append(dat.name)
+        return real(dat, *args, **kwargs)
+
+    monkeypatch.setattr(dat_catalog, "build_plan", counting)
+    return planned
+
+
+def test_a_platform_filtered_search_plans_only_those_platforms(monkeypatch):
+    from romarr.dat_catalog import catalog_policy
+    planned = _count_plans(monkeypatch)
+    snes = _system("Nintendo - Super Nintendo Entertainment System", "Chrono Trigger (USA)")
+    vita = _system("Sony - PlayStation Vita", "Gravity Rush (USA)")
+    policy = catalog_policy({})
+
+    rows, _ = dat_catalog_page([snes, vita], platform_slugs=["snes"],
+                               query="chrono", policy=policy)
+    assert [row["title"] for row in rows] == ["Chrono Trigger"]
+    assert planned == ["Nintendo - Super Nintendo Entertainment System"]
+
+
+def test_the_catalog_is_planned_once_per_dat_set_and_policy(monkeypatch):
+    from romarr.dat_catalog import catalog_policy
+    planned = _count_plans(monkeypatch)
+    snes = _system("Nintendo - Super Nintendo Entertainment System",
+                   "Chrono Trigger (USA)", "Super Metroid (USA)")
+    policy = catalog_policy({})
+
+    first, _ = dat_catalog_page([snes], policy=policy)
+    dat_catalog_page([snes], query="metroid", policy=policy)
+    dat_catalog_platforms([snes], policy=policy)
+    assert dat_catalog_game([snes], first[0]["catalogId"], policy=policy) == first[0]
+    assert len(planned) == 1
+
+    # A changed policy and a reloaded DAT (new objects, same content) each
+    # build again, and answer exactly as before.
+    strict = catalog_policy({"preferred_regions": ["usa"], "region_mode": "strict"})
+    dat_catalog_page([snes], policy=strict)
+    reloaded = _system("Nintendo - Super Nintendo Entertainment System",
+                       "Chrono Trigger (USA)", "Super Metroid (USA)")
+    again, _ = dat_catalog_page([reloaded], policy=policy)
+    assert len(planned) == 3
+    assert again == first
+
+
+def test_the_catalog_order_does_not_depend_on_which_platforms_were_built_first():
+    snes = _system("Nintendo - Super Nintendo Entertainment System",
+                   "Zelda (USA)", "Aero (USA)")
+    nes = _system("Nintendo - Nintendo Entertainment System", "Mario (USA)", "Aero (USA)")
+    filtered, _ = dat_catalog_page([snes, nes], platform_slugs=["nes"])
+    everything, _ = dat_catalog_page([snes, nes])
+    assert [(row["title"], row["platformOptions"][0]["key"]) for row in everything] == [
+        ("Aero", "nes"), ("Aero", "snes"), ("Mario", "nes"), ("Zelda", "snes"),
+    ]
+    assert filtered == [row for row in everything
+                        if row["platformOptions"][0]["key"] == "nes"]
+
+
+def _fresh_catalog_cache(monkeypatch):
+    from romarr import dat_catalog
+    monkeypatch.setattr(dat_catalog, "_view_cache", None)
+    monkeypatch.setattr(dat_catalog, "_dat_load", 0)
+
+
+def test_a_stale_warm_up_never_replaces_the_catalog_of_a_newer_reload(monkeypatch):
+    from romarr.dat_catalog import begin_dat_load, catalog_policy, warm_dat_catalog
+    _fresh_catalog_cache(monkeypatch)
+    planned = _count_plans(monkeypatch)
+    policy = catalog_policy({})
+    old = _system("Nintendo - Super Nintendo Entertainment System", "Chrono Trigger (USA)")
+    new = _system("Nintendo - Super Nintendo Entertainment System",
+                  "Chrono Trigger (USA)", "Super Metroid (USA)")
+
+    # The reload's warm-up (load 2) finishes before the warm-up of the DATs it
+    # replaced (load 1) gets to run.
+    first, second = begin_dat_load(), begin_dat_load()
+    assert warm_dat_catalog([new], policy=policy, generation=second) is True
+    assert warm_dat_catalog([old], policy=policy, generation=first) is False
+    assert len(planned) == 1
+
+    # The newer catalog is still the cached one: searching it plans nothing.
+    rows, _ = dat_catalog_page([new], policy=policy)
+    assert [row["title"] for row in rows] == ["Chrono Trigger", "Super Metroid"]
+    assert len(planned) == 1
+
+
+def test_a_stale_warm_up_never_replaces_a_catalog_a_request_built(monkeypatch):
+    from romarr.dat_catalog import begin_dat_load, catalog_policy, warm_dat_catalog
+    _fresh_catalog_cache(monkeypatch)
+    planned = _count_plans(monkeypatch)
+    policy = catalog_policy({})
+    old = _system("Nintendo - Super Nintendo Entertainment System", "Chrono Trigger (USA)")
+    new = _system("Nintendo - Super Nintendo Entertainment System",
+                  "Chrono Trigger (USA)", "Super Metroid (USA)")
+
+    # Two reloads, then a search of the newer DATs, before either warm-up runs.
+    first, second = begin_dat_load(), begin_dat_load()
+    rows, _ = dat_catalog_page([new], policy=policy)
+    assert len(planned) == 1
+
+    # The first reload's warm-up runs late: it must not swap the old DATs in.
+    assert warm_dat_catalog([old], policy=policy, generation=first) is False
+    assert len(planned) == 1
+    assert warm_dat_catalog([new], policy=policy, generation=second) is True
+    again, _ = dat_catalog_page([new], policy=policy)
+    assert again == rows
+    assert len(planned) == 1
+
+
+def test_a_search_during_a_warm_up_waits_for_the_platform_rather_than_reading_part_of_it(
+        monkeypatch):
+    import threading
+    from romarr import dat_catalog
+    from romarr.dat_catalog import catalog_policy, warm_dat_catalog
+    _fresh_catalog_cache(monkeypatch)
+    policy = catalog_policy({})
+    snes = _system("Nintendo - Super Nintendo Entertainment System",
+                   "Chrono Trigger (USA)", "Super Metroid (USA)")
+    expected, _ = dat_catalog_page([_system(snes.name, "Chrono Trigger (USA)",
+                                            "Super Metroid (USA)")], policy=policy)
+    _fresh_catalog_cache(monkeypatch)
+
+    building, release = threading.Event(), threading.Event()
+    real = dat_catalog.build_plan
+
+    def slow(dat, *args, **kwargs):
+        building.set()
+        release.wait(timeout=10)
+        return real(dat, *args, **kwargs)
+
+    monkeypatch.setattr(dat_catalog, "build_plan", slow)
+    warm = threading.Thread(target=warm_dat_catalog, args=([snes],),
+                            kwargs={"policy": policy,
+                                    "generation": dat_catalog.begin_dat_load()})
+    warm.start()
+    assert building.wait(timeout=10)
+
+    found = []
+    search = threading.Thread(target=lambda: found.append(
+        dat_catalog_page([snes], platform_slugs=["snes"], policy=policy)[0]))
+    search.start()
+    # The warm-up holds the platform; the search must be waiting, not done.
+    search.join(timeout=0.2)
+    assert search.is_alive()
+
+    release.set()
+    warm.join(timeout=10)
+    search.join(timeout=10)
+    assert found == [expected]
