@@ -379,6 +379,46 @@ def _selected_entries(
     return [row[3] for row in _catalog_view(dats, preferred_regions, policy).rows()]
 
 
+def _title_length(row: _Row) -> int:
+    return len(row[0])
+
+
+def _ranked(rows: list[_Row], needle: str) -> list[_Row]:
+    """The rows whose title contains `needle`, best match first.
+
+    The DATs carry no popularity signal, so relevance is how the title meets
+    the query, in four tiers: the title is the query; the title starts with
+    it; it starts a word later in the title; it appears anywhere else. Within
+    a tier a shorter title comes first ("Halo" before "Halo 2 Multiplayer Map
+    Pack"), then catalog order. Titles are normalised to lower-case words
+    joined by single spaces, so a word boundary is a preceding space.
+
+    `rows` arrive in catalog order and every sort here is stable, so equal
+    rows keep that order: the result is a pure function of the rows and the
+    query, and offset paging over it is exact.
+    """
+    exact: list[_Row] = []
+    prefix: list[_Row] = []
+    word: list[_Row] = []
+    inner: list[_Row] = []
+    boundary = " " + needle
+    for row in rows:
+        title = row[0]
+        if needle not in title:
+            continue
+        if title == needle:
+            exact.append(row)
+        elif title.startswith(needle):
+            prefix.append(row)
+        elif boundary in title:
+            word.append(row)
+        else:
+            inner.append(row)
+    for tier in (prefix, word, inner):
+        tier.sort(key=_title_length)
+    return exact + prefix + word + inner
+
+
 def dat_catalog_platforms(
     dats: list[Dat],
     preferred_regions: list[str] | tuple[str, ...] | None = None,
@@ -425,18 +465,10 @@ def dat_catalog_page(
         selected_slugs or None)
     needle = _normalise(query)
     start, stop = int(offset), int(offset) + int(limit)
-    page: list[dict] = []
-    seen = 0
-    more = False
-    for normalized_title, _slug, _key, entry in rows:
-        if needle and needle not in normalized_title:
-            continue
-        if seen >= stop:
-            more = True
-            break
-        if seen >= start:
-            page.append(entry.as_dict())
-        seen += 1
+    if needle:
+        rows = _ranked(rows, needle)
+    page = [row[3].as_dict() for row in rows[start:stop]]
+    more = len(rows) > stop
     next_offset = int(offset) + len(page)
     return page, next_offset if more else None
 
