@@ -131,6 +131,25 @@ def _entry_key(platform_slug: str, dat_name: str, group_key: str) -> str:
     return "dat-" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+# "Legend of Zelda, The - A Link to the Past": the DATs move a leading English
+# article behind a comma, before a subtitle, a disc marker or the end.
+_TRAILING_ARTICLE = re.compile(r",\s+(?:the|an|a)(?=\s*$|\s+-\s|\s+\()", re.I)
+_LEADING_ARTICLE = re.compile(r"^(?:the|an|a) ")
+
+
+def _match_title(value: str) -> str:
+    """`value` normalised for ranking, without its article, as library sort does.
+
+    "Legend of Zelda, The - A Link to the Past", "The Legend of Zelda - A Link
+    to the Past" and "Legend of Zelda - A Link to the Past" all give "legend of
+    zelda a link to the past". Only a leading article goes (or its trailing
+    comma form); "a" or "the" alone is kept, so nothing becomes empty. Titles
+    and queries both go through this, so they compare like for like.
+    """
+    normalized = _normalise(_TRAILING_ARTICLE.sub("", value, count=1))
+    return _LEADING_ARTICLE.sub("", normalized, count=1)
+
+
 def _regions(
     preferred_regions: list[str] | tuple[str, ...] | None,
 ) -> tuple[str, ...]:
@@ -141,9 +160,11 @@ def _regions(
     ) or _DEFAULT_REGIONS
 
 
-# One catalog row: its sort key (normalised title, platform slug, key) and the
-# entry. The normalised title doubles as the search haystack.
-_Row = tuple[str, str, str, DatCatalogEntry]
+# One catalog row: its sort key (normalised title, platform slug, key), the
+# entry, the title as search ranks it (`_match_title`), and its order within a
+# search tier (`_tier_order`). The normalised title doubles as the plain
+# substring haystack.
+_Row = tuple[str, str, str, DatCatalogEntry, str, int]
 _sort_key = itemgetter(0, 1, 2)
 
 
@@ -176,6 +197,8 @@ def _platform_rows(dats: tuple[Dat, ...], platform: Platform,
                 continue
             seen.add(normalized_title)
             key = _entry_key(platform.slug, dat.name, group_key)
+            match_title = _match_title(title)
+            variants = variant_counts[group_key]
             rows.append((normalized_title, platform.slug, key, DatCatalogEntry(
                 key=key,
                 title=title,
@@ -183,8 +206,8 @@ def _platform_rows(dats: tuple[Dat, ...], platform: Platform,
                 dat_name=dat.name[:160],
                 dat_version=dat.version[:80],
                 entry_name=game.name[:512],
-                variants=variant_counts[group_key],
-            )))
+                variants=variants,
+            ), match_title, _tier_order(variants, match_title)))
     rows.sort(key=_sort_key)
     return rows
 
@@ -379,19 +402,38 @@ def _selected_entries(
     return [row[3] for row in _catalog_view(dats, preferred_regions, policy).rows()]
 
 
-def _title_length(row: _Row) -> int:
-    return len(row[0])
+def _tier_order(variants: int, match_title: str) -> int:
+    """A row's place within a search tier, lowest first, as one int.
+
+    More DAT variants first (a title released in many regions and revisions
+    is a bigger release than a one-off), then a shorter title. A title is far
+    shorter than _TIER_SPAN, so this orders exactly as (-variants, length)
+    would, and the search sorts on a stored int rather than calling a key.
+    """
+    return len(match_title) - variants * _TIER_SPAN
 
 
-def _ranked(rows: list[_Row], needle: str) -> list[_Row]:
-    """The rows whose title contains `needle`, best match first.
+_TIER_SPAN = 1 << 20
+_tier_key = itemgetter(5)
 
-    The DATs carry no popularity signal, so relevance is how the title meets
-    the query, in four tiers: the title is the query; the title starts with
-    it; it starts a word later in the title; it appears anywhere else. Within
-    a tier a shorter title comes first ("Halo" before "Halo 2 Multiplayer Map
-    Pack"), then catalog order. Titles are normalised to lower-case words
-    joined by single spaces, so a word boundary is a preceding space.
+
+def _ranked(rows: list[_Row], needle: str, query: str) -> list[_Row]:
+    """The rows that match the query, best match first.
+
+    `needle` is the normalised query, `query` the raw one. Tiers compare the
+    query and the title without their articles (`_match_title`), so "zelda",
+    "legend of zelda" and "the legend of zelda" all meet "Legend of Zelda,
+    The". A row matches when its article-free title holds the article-free
+    query, or when its normalised title holds `needle`: every row a plain
+    substring search finds is still found.
+
+    Relevance is in four tiers: the title is the query; the title starts with
+    it; it starts a word later in the title; it appears anywhere else. The DATs carry no popularity data, so within a
+    tier the nearest honest signal leads: how many variants (regions,
+    revisions) the DAT lists for the title, more first. Then a shorter title
+    ("Halo" before "Halo 2 Multiplayer Map Pack"), then catalog order. Titles
+    are normalised to lower-case words joined by single spaces, so a word
+    boundary is a preceding space.
 
     `rows` arrive in catalog order and every sort here is stable, so equal
     rows keep that order: the result is a pure function of the rows and the
@@ -401,21 +443,24 @@ def _ranked(rows: list[_Row], needle: str) -> list[_Row]:
     prefix: list[_Row] = []
     word: list[_Row] = []
     inner: list[_Row] = []
-    boundary = " " + needle
+    wanted = _match_title(query) or needle
+    boundary = " " + wanted
     for row in rows:
-        title = row[0]
-        if needle not in title:
+        title = row[4]
+        if wanted not in title:
+            if needle in row[0]:
+                inner.append(row)
             continue
-        if title == needle:
+        if title == wanted:
             exact.append(row)
-        elif title.startswith(needle):
+        elif title.startswith(wanted):
             prefix.append(row)
         elif boundary in title:
             word.append(row)
         else:
             inner.append(row)
-    for tier in (prefix, word, inner):
-        tier.sort(key=_title_length)
+    for tier in (exact, prefix, word, inner):
+        tier.sort(key=_tier_key)
     return exact + prefix + word + inner
 
 
@@ -426,7 +471,8 @@ def dat_catalog_platforms(
 ) -> dict:
     view = _catalog_view(dats, preferred_regions, policy)
     counts: dict[str, int] = {}
-    for _title, slug, _key, _entry in view.rows():
+    for row in view.rows():
+        slug = row[1]
         counts[slug] = counts.get(slug, 0) + 1
     return {
         "results": [
@@ -466,7 +512,7 @@ def dat_catalog_page(
     needle = _normalise(query)
     start, stop = int(offset), int(offset) + int(limit)
     if needle:
-        rows = _ranked(rows, needle)
+        rows = _ranked(rows, needle, query)
     page = [row[3].as_dict() for row in rows[start:stop]]
     more = len(rows) > stop
     next_offset = int(offset) + len(page)
