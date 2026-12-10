@@ -161,11 +161,36 @@ def _regions(
 
 
 # One catalog row: its sort key (normalised title, platform slug, key), the
-# entry, the title as search ranks it (`_match_title`), and its order within a
-# search tier (`_tier_order`). The normalised title doubles as the plain
-# substring haystack.
-_Row = tuple[str, str, str, DatCatalogEntry, str, int]
+# entry, the title as search ranks it (`_match_title`), its order within a
+# search tier (`_tier_order`) and its place in the Popular list
+# (`_popular_order`). The normalised title doubles as the plain substring
+# haystack.
+_Row = tuple[str, str, str, DatCatalogEntry, str, int, int]
 _sort_key = itemgetter(0, 1, 2)
+
+# A Wii U title the DAT names only by its 16-hex title ID ("000500001f940e00
+# (Unknown)") says nothing a person could search for or recognise.
+_TITLE_ID = re.compile(r"[0-9a-f]{16}")
+
+# A dump that is not a retail release: a prototype, a beta or alpha, a demo
+# (a Japanese "taikenban" is one), a sample or kiosk unit, a debug build, a
+# pirate cart, a BIOS or system program, an enhancement chip. No-Intro and
+# Redump put these flags in the entry name's brackets.
+_NOT_A_RELEASE = re.compile(
+    r"\((?:[^()]*\b)?(?:proto(?:type)?|beta|alpha|demo|sample|kiosk|debug)\b[^()]*\)"
+    r"|\((?:(?:tentou )?taikenban|pirate|bios|(?:test )?program|enhancement chip)\)"
+    r"|^\[bios\]",
+    re.I,
+)
+
+# Titles that are not one game: a cheat device, an "N in 1" compilation cart,
+# and the second and later discs of a multi-disc game (disc 1 stands for it).
+_NOT_ONE_GAME = re.compile(
+    r"\b(?:action replay|gameshark|game genie|code breaker|xploder)\b"
+    r"|\b\d+[ -]in[ -]1\b"
+    r"|\(disc (?:[2-9]|\d{2,})\)",
+    re.I,
+)
 
 
 def _platform_rows(dats: tuple[Dat, ...], platform: Platform,
@@ -185,15 +210,19 @@ def _platform_rows(dats: tuple[Dat, ...], platform: Platform,
                    for title in build_plan(dat, {}, policy).titles})
         group_keys: dict[str, str] = {}
         variant_counts: dict[str, int] = {}
+        release_counts: dict[str, int] = {}
         for candidate in dat.games.values():
             group_key = dat.group_key(candidate.name)
             group_keys[candidate.name] = group_key
             variant_counts[group_key] = variant_counts.get(group_key, 0) + 1
+            if not _NOT_A_RELEASE.search(candidate.name):
+                release_counts[group_key] = release_counts.get(group_key, 0) + 1
         for game in sorted(chosen.values(), key=lambda row: _normalise(row.name)):
             group_key = group_keys[game.name]
             title = base_title(group_key)
             normalized_title = _normalise(title)
-            if not normalized_title or normalized_title in seen:
+            if (not normalized_title or normalized_title in seen
+                    or _TITLE_ID.fullmatch(normalized_title)):
                 continue
             seen.add(normalized_title)
             key = _entry_key(platform.slug, dat.name, group_key)
@@ -207,7 +236,9 @@ def _platform_rows(dats: tuple[Dat, ...], platform: Platform,
                 dat_version=dat.version[:80],
                 entry_name=game.name[:512],
                 variants=variants,
-            ), match_title, _tier_order(variants, match_title)))
+            ), match_title, _tier_order(variants, match_title),
+                _popular_order(release_counts.get(group_key, 0), title,
+                               match_title)))
     rows.sort(key=_sort_key)
     return rows
 
@@ -417,6 +448,28 @@ _TIER_SPAN = 1 << 20
 _tier_key = itemgetter(5)
 
 
+def _popular_order(releases: int, title: str, match_title: str) -> int:
+    """A row's place in the Popular list (an empty query), lowest first.
+
+    The DATs carry no popularity data, so Popular uses the search's in-tier
+    signal over every row: more variants first, then a shorter title. Only
+    retail dumps count as variants here, so a homebrew title with thirty
+    numbered prototypes does not outrank Super Mario Bros. 3. A title with no
+    retail dump at all, or one that is not a single game (a cheat device, an
+    "N in 1" cart, disc 2 of a set), goes after every other row, ordered the
+    same way among themselves: Popular still lists the whole catalog, so
+    paging through it reaches every row, but none of those open it.
+    """
+    order = _tier_order(releases, match_title)
+    if not releases or _NOT_ONE_GAME.search(title):
+        order += _LAST
+    return order
+
+
+_LAST = 1 << 40
+_popular_key = itemgetter(6)
+
+
 def _ranked(rows: list[_Row], needle: str, query: str) -> list[_Row]:
     """The rows that match the query, best match first.
 
@@ -513,6 +566,8 @@ def dat_catalog_page(
     start, stop = int(offset), int(offset) + int(limit)
     if needle:
         rows = _ranked(rows, needle, query)
+    else:
+        rows = sorted(rows, key=_popular_key)
     page = [row[3].as_dict() for row in rows[start:stop]]
     more = len(rows) > stop
     next_offset = int(offset) + len(page)

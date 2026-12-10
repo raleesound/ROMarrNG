@@ -105,7 +105,7 @@ unmatched rather than being assigned to a guessed system.
 | --- | --- | --- |
 | `GET /api/integration/seerrng/v1/catalog/dat/platforms` | — | `{ results: [{ slug, name, gameCount }], unmatchedDatNames }` |
 | `GET /api/integration/seerrng/v1/catalog/dat/search-page` | `q` required; `limit` 1–50; optional `cursor` (bounded offset) and comma-separated `platformSlugs` | `{ results, nextCursor }` |
-| `GET /api/integration/seerrng/v1/catalog/dat/browse-page` | `limit` 1–50; optional `offset` and comma-separated `platformSlugs` | `{ results, nextOffset }` in alphabetical title order |
+| `GET /api/integration/seerrng/v1/catalog/dat/browse-page` | `limit` 1–50; optional `offset` and comma-separated `platformSlugs` | `{ results, nextOffset }`, most widely released first (see below) |
 | `GET /api/integration/seerrng/v1/catalog/dat/games/{catalogKey}` | Stable `dat-<sha256>` key | One DAT catalog title; `404` if it is no longer loaded |
 
 DAT rows identify their source as `catalogProvider: "dat"` and include
@@ -114,7 +114,13 @@ and version, the selected entry name, and variant count. The key is derived
 from the normalized system slug, DAT name, and normalized title group; a DAT
 version refresh does not change it. Entries use ROMarrNG's configured 1G1R
 preferred regions and do not claim IGDB artwork, genre, rating, popularity, or
-release-date metadata. Browse is alphabetical, and search matches titles.
+release-date metadata. Search matches titles. Browse, with no query, is the
+nearest thing the DATs have to a popular list: titles with more retail dumps
+(regions, revisions) first, then shorter titles, then alphabetical. Prototypes,
+betas, demos, samples, kiosk and debug builds, pirate carts, BIOS and system
+programs do not count as retail dumps. Titles with none, cheat devices, "N in
+1" carts and the second and later discs of a set come after every other title.
+Titles a DAT names only by a 16-hex title ID are left out of browse and search.
 
 `GET /catalog/dat/platforms` uses the same configured region preference as
 browse and detail, so its game counts agree with the catalog SeerrNG can show.
