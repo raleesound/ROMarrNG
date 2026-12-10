@@ -9,8 +9,12 @@ from __future__ import annotations
 
 import hashlib
 import re
+import threading
 import unicodedata
+from collections import OrderedDict
 from dataclasses import dataclass
+from functools import lru_cache
+from operator import itemgetter
 
 from .collections import Policy, build_plan
 from .dat import Dat, Game, base_title
@@ -29,6 +33,36 @@ def _normalise(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", ascii_value.lower()).strip()
 
 
+#: Shortest label that may match inside a DAT header. Three characters admits
+#: the systems whose real name is an abbreviation ("Microsoft - MSX", "The 3DO
+#: Company - 3DO", "Sega - 32X"); two would admit "ds" and "gb", which are
+#: too easy to meet by accident. Matches are whole words either way.
+_MIN_LABEL = 3
+_DEFAULT_REGIONS = ("usa", "world", "europe", "japan")
+
+
+@lru_cache(maxsize=1)
+def _platform_labels() -> tuple[tuple[Platform, frozenset[str]], ...]:
+    """Every non-digital platform with the normalised labels it may match by.
+
+    A label is the display name, a declared alias, or the slug when the slug is
+    a plain word: "3do" names the 3DO only as its slug. PLATFORMS is a module
+    constant, so this is computed once.
+    """
+    table = []
+    for platform in PLATFORMS:
+        if platform.media == "digital":
+            continue
+        labels = {_normalise(label) for label in (platform.name, *platform.aliases)}
+        if re.fullmatch(r"[a-z0-9]+", platform.slug):
+            labels.add(platform.slug)
+        table.append((platform, frozenset(
+            label for label in labels
+            if len(label) >= _MIN_LABEL and label not in _SKIP_LABELS
+        )))
+    return tuple(table)
+
+
 def platform_for_dat_name(name: str) -> Platform | None:
     """Resolve a DAT header to the closest declared ROMarr platform label.
 
@@ -43,17 +77,9 @@ def platform_for_dat_name(name: str) -> Platform | None:
 
     haystack = f" {_normalise(name)} "
     matches: dict[str, tuple[int, Platform]] = {}
-    for platform in PLATFORMS:
-        if platform.media == "digital":
-            continue
-        labels = (platform.name, *platform.aliases)
-        best = 0
-        for label in labels:
-            normalized = _normalise(label)
-            if len(normalized) < 4 or normalized in _SKIP_LABELS:
-                continue
-            if f" {normalized} " in haystack:
-                best = max(best, len(normalized))
+    for platform, labels in _platform_labels():
+        best = max((len(label) for label in labels
+                    if f" {label} " in haystack), default=0)
         if best:
             matches[platform.slug] = (best, platform)
     if not matches:
@@ -105,61 +131,252 @@ def _entry_key(platform_slug: str, dat_name: str, group_key: str) -> str:
     return "dat-" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _regions(
+    preferred_regions: list[str] | tuple[str, ...] | None,
+) -> tuple[str, ...]:
+    return tuple(
+        str(region).strip().lower()
+        for region in (preferred_regions or _DEFAULT_REGIONS)
+        if str(region).strip()
+    ) or _DEFAULT_REGIONS
+
+
+# One catalog row: its sort key (normalised title, platform slug, key) and the
+# entry. The normalised title doubles as the search haystack.
+_Row = tuple[str, str, str, DatCatalogEntry]
+_sort_key = itemgetter(0, 1, 2)
+
+
+def _platform_rows(dats: tuple[Dat, ...], platform: Platform,
+                   regions: tuple[str, ...], policy: Policy | None) -> list[_Row]:
+    """The catalog rows one platform contributes, sorted.
+
+    `dats` are the DATs that map to `platform`, in catalog order. Titles are
+    deduplicated per (platform, title), so DATs of different platforms never
+    affect each other: building one platform alone gives exactly the rows the
+    whole catalog would hold for it.
+    """
+    rows: list[_Row] = []
+    seen: set[str] = set()
+    for dat in dats:
+        chosen = (dat.one_game_one_rom(list(regions)) if policy is None else
+                  {title.name: dat.games[title.name]
+                   for title in build_plan(dat, {}, policy).titles})
+        group_keys: dict[str, str] = {}
+        variant_counts: dict[str, int] = {}
+        for candidate in dat.games.values():
+            group_key = dat.group_key(candidate.name)
+            group_keys[candidate.name] = group_key
+            variant_counts[group_key] = variant_counts.get(group_key, 0) + 1
+        for game in sorted(chosen.values(), key=lambda row: _normalise(row.name)):
+            group_key = group_keys[game.name]
+            title = base_title(group_key)
+            normalized_title = _normalise(title)
+            if not normalized_title or normalized_title in seen:
+                continue
+            seen.add(normalized_title)
+            key = _entry_key(platform.slug, dat.name, group_key)
+            rows.append((normalized_title, platform.slug, key, DatCatalogEntry(
+                key=key,
+                title=title,
+                platform=platform,
+                dat_name=dat.name[:160],
+                dat_version=dat.version[:80],
+                entry_name=game.name[:512],
+                variants=variant_counts[group_key],
+            )))
+    rows.sort(key=_sort_key)
+    return rows
+
+
+class _CatalogView:
+    """The catalog of one loaded DAT set under one region list and policy.
+
+    Building the catalog runs the collection planner over every title of
+    every DAT, which takes seconds with a full No-Intro/Redump set. The view
+    builds each platform once, on first use, and keeps it until the DATs or
+    the settings change, so a search for three systems never pays for the
+    other fifty and a repeated search pays for nothing.
+
+    It holds strong references to the DATs it was built from and compares
+    them by identity. A held object cannot be freed, so its identity cannot be
+    recycled for a different DAT. A DAT is not edited once the index holds it:
+    `reload_dats` builds new `Dat` objects into a new `DatIndex`. The name,
+    version and game count are compared as well, as a cheap guard should that
+    ever stop being true.
+    """
+
+    _SUBSETS = 16
+
+    def __init__(self, dats: list[Dat], regions: tuple[str, ...],
+                 policy: Policy | None):
+        self.dats = tuple(dats)
+        self.fingerprint = _fingerprint(self.dats)
+        self.regions = regions
+        self.policy = policy
+        self.lock = threading.Lock()
+        # DATs sort by name then version, so the winner between two versions
+        # of one system's DAT is deterministic.
+        ordered = sorted(
+            self.dats,
+            key=lambda dat: (_normalise(dat.name), _normalise(dat.version)),
+        )
+        by_slug: dict[str, list[Dat]] = {}
+        self.platforms: dict[str, Platform] = {}
+        unmatched: set[str] = set()
+        for dat in ordered:
+            platform = platform_for_dat_name(dat.name)
+            if platform is None:
+                unmatched.add(str(dat.name or "Unnamed DAT")[:160])
+                continue
+            by_slug.setdefault(platform.slug, []).append(dat)
+            self.platforms[platform.slug] = platform
+        self.dats_by_slug = {slug: tuple(group) for slug, group in by_slug.items()}
+        self.unmatched = sorted(unmatched, key=_normalise)
+        self._rows: dict[str, list[_Row]] = {}
+        self._subsets: OrderedDict[frozenset[str], list[_Row]] = OrderedDict()
+        self._all: list[_Row] | None = None
+        self._by_key: dict[str, DatCatalogEntry] | None = None
+
+    def matches(self, dats: list[Dat], regions: tuple[str, ...],
+                policy: Policy | None) -> bool:
+        return (len(dats) == len(self.dats)
+                and all(a is b for a, b in zip(dats, self.dats))
+                and _fingerprint(dats) == self.fingerprint
+                and regions == self.regions and policy == self.policy)
+
+    def _platform(self, slug: str) -> list[_Row]:
+        # The lock is held for one platform's build at a time, not for a whole
+        # merge: a search for three systems is never stuck behind a warm-up
+        # that is planning all of them.
+        with self.lock:
+            rows = self._rows.get(slug)
+            if rows is None:
+                rows = _platform_rows(self.dats_by_slug[slug], self.platforms[slug],
+                                      self.regions, self.policy)
+                self._rows[slug] = rows
+            return rows
+
+    def rows(self, slugs: set[str] | None = None) -> list[_Row]:
+        """Rows for `slugs` (every platform when None), in catalog order."""
+        if slugs is None:
+            if self._all is None:
+                merged = self._merge(self.dats_by_slug)
+                with self.lock:
+                    if self._all is None:
+                        self._all = merged
+            return self._all
+        wanted = frozenset(slug for slug in slugs if slug in self.dats_by_slug)
+        with self.lock:
+            everything = self._all
+            if everything is not None and len(wanted) == len(self.dats_by_slug):
+                return everything
+            cached = self._subsets.get(wanted)
+            if cached is not None:
+                self._subsets.move_to_end(wanted)
+                return cached
+        if everything is not None:
+            rows = [row for row in everything if row[1] in wanted]
+        else:
+            rows = self._merge(wanted)
+        with self.lock:
+            self._subsets[wanted] = rows
+            if len(self._subsets) > self._SUBSETS:
+                self._subsets.popitem(last=False)
+        return rows
+
+    def _merge(self, slugs) -> list[_Row]:
+        # Each platform's rows are already sorted; one stable sort over their
+        # concatenation is the order the whole catalog has always had.
+        merged = [row for slug in slugs for row in self._platform(slug)]
+        merged.sort(key=_sort_key)
+        return merged
+
+    def entry(self, key: str) -> DatCatalogEntry | None:
+        rows = self.rows()
+        with self.lock:
+            if self._by_key is None:
+                by_key: dict[str, DatCatalogEntry] = {}
+                for row in rows:
+                    by_key.setdefault(row[2], row[3])
+                self._by_key = by_key
+            return self._by_key.get(key)
+
+
+def _fingerprint(dats) -> tuple:
+    return tuple((dat.name, dat.version, len(dat.games)) for dat in dats)
+
+
+_view_lock = threading.Lock()
+_view_cache: _CatalogView | None = None
+_dat_load = 0
+
+
+def _catalog_view(
+    dats: list[Dat], preferred_regions: list[str] | tuple[str, ...] | None = None,
+    policy: Policy | None = None,
+) -> _CatalogView:
+    """The cached view for this DAT set and these settings.
+
+    One view is kept: a service has one loaded DAT set, and a reload or a
+    settings change replaces the view rather than adding a second one.
+    """
+    global _view_cache
+    regions = _regions(preferred_regions)
+    with _view_lock:
+        view = _view_cache
+        if view is None or not view.matches(dats, regions, policy):
+            view = _CatalogView(dats, regions, policy)
+            _view_cache = view
+        return view
+
+
+def begin_dat_load() -> int:
+    """Number a DAT load. Call it when the load happens, before its warm-up.
+
+    The newest number is the only one a warm-up may build for: an older
+    warm-up that runs late, after a reload or after requests have already
+    built the newer catalog, does nothing.
+    """
+    global _dat_load
+    with _view_lock:
+        _dat_load += 1
+        return _dat_load
+
+
+def warm_dat_catalog(
+    dats: list[Dat], preferred_regions: list[str] | tuple[str, ...] | None = None,
+    policy: Policy | None = None, *, generation: int | None = None,
+) -> bool:
+    """Build the whole catalog now, so the first search after a reload is fast.
+
+    `generation` is the number `begin_dat_load` gave this load. A warm-up for
+    any load but the newest does nothing, so a slow warm-up of DATs a reload
+    has replaced never evicts the view of the newer DATs, whether a newer
+    warm-up or a request built it. Returns False when it was skipped.
+
+    Readers never see a partly built view: each platform's rows, and each
+    merged list, are stored only once complete, under the view's lock. A
+    request for a platform the warm-up is building waits for that build.
+    """
+    global _view_cache
+    regions = _regions(preferred_regions)
+    with _view_lock:
+        if generation is not None and generation != _dat_load:
+            return False
+        view = _view_cache
+        if view is None or not view.matches(dats, regions, policy):
+            view = _CatalogView(dats, regions, policy)
+            _view_cache = view
+    view.rows()
+    return True
+
+
 def _selected_entries(
     dats: list[Dat], preferred_regions: list[str] | tuple[str, ...] | None = None,
     policy: Policy | None = None,
 ) -> list[DatCatalogEntry]:
-    regions = tuple(
-        str(region).strip().lower()
-        for region in (preferred_regions or ("usa", "world", "europe", "japan"))
-        if str(region).strip()
-    ) or ("usa", "world", "europe", "japan")
-    # DATs arrive from a bounded scan. Sorting makes the winner deterministic
-    # when operators load multiple DAT versions for the same system.
-    ordered_dats = sorted(
-        dats,
-        key=lambda dat: (_normalise(dat.name), _normalise(dat.version)),
-    )
-    selected: list[DatCatalogEntry] = []
-    seen: set[tuple[str, str]] = set()
-    for dat in ordered_dats:
-        platform = platform_for_dat_name(dat.name)
-        if platform is None:
-            continue
-        chosen = (dat.one_game_one_rom(list(regions)) if policy is None else
-                  {title.name: dat.games[title.name]
-                   for title in build_plan(dat, {}, policy).titles})
-        variant_counts: dict[str, int] = {}
-        for candidate in dat.games.values():
-            group_key = dat.group_key(candidate.name)
-            variant_counts[group_key] = variant_counts.get(group_key, 0) + 1
-        for game in sorted(chosen.values(), key=lambda row: _normalise(row.name)):
-            group_key = dat.group_key(game.name)
-            title = base_title(group_key)
-            normalized_title = _normalise(title)
-            if not normalized_title:
-                continue
-            dedupe_key = (platform.slug, normalized_title)
-            if dedupe_key in seen:
-                continue
-            seen.add(dedupe_key)
-            selected.append(
-                DatCatalogEntry(
-                    key=_entry_key(platform.slug, dat.name, group_key),
-                    title=title,
-                    platform=platform,
-                    dat_name=dat.name[:160],
-                    dat_version=dat.version[:80],
-                    entry_name=game.name[:512],
-                    variants=variant_counts[group_key],
-                )
-            )
-    selected.sort(
-        key=lambda row: (
-            _normalise(row.title), row.platform.slug, row.key
-        )
-    )
-    return selected
+    return [row[3] for row in _catalog_view(dats, preferred_regions, policy).rows()]
 
 
 def dat_catalog_platforms(
@@ -167,18 +384,10 @@ def dat_catalog_platforms(
     preferred_regions: list[str] | tuple[str, ...] | None = None,
     policy: Policy | None = None,
 ) -> dict:
-    entries = _selected_entries(dats, preferred_regions, policy)
+    view = _catalog_view(dats, preferred_regions, policy)
     counts: dict[str, int] = {}
-    for entry in entries:
-        counts[entry.platform.slug] = counts.get(entry.platform.slug, 0) + 1
-    unmatched = sorted(
-        {
-            str(dat.name or "Unnamed DAT")[:160]
-            for dat in dats
-            if platform_for_dat_name(dat.name) is None
-        },
-        key=_normalise,
-    )
+    for _title, slug, _key, _entry in view.rows():
+        counts[slug] = counts.get(slug, 0) + 1
     return {
         "results": [
             {
@@ -189,7 +398,7 @@ def dat_catalog_platforms(
             for platform in PLATFORMS
             if platform.slug in counts
         ],
-        "unmatchedDatNames": unmatched[:100],
+        "unmatchedDatNames": view.unmatched[:100],
     }
 
 
@@ -210,16 +419,26 @@ def dat_catalog_page(
     if len(selected_slugs) > 100 or not selected_slugs <= known_slugs:
         raise ValueError("invalid DAT platform slugs")
 
+    # Filter by platform before anything is built: only the requested
+    # platforms' DATs are planned.
+    rows = _catalog_view(dats, preferred_regions, policy).rows(
+        selected_slugs or None)
     needle = _normalise(query)
-    rows = [
-        entry.as_dict()
-        for entry in _selected_entries(dats, preferred_regions, policy)
-        if (not selected_slugs or entry.platform.slug in selected_slugs)
-        and (not needle or needle in _normalise(entry.title))
-    ]
-    page = rows[int(offset):int(offset) + int(limit)]
+    start, stop = int(offset), int(offset) + int(limit)
+    page: list[dict] = []
+    seen = 0
+    more = False
+    for normalized_title, _slug, _key, entry in rows:
+        if needle and needle not in normalized_title:
+            continue
+        if seen >= stop:
+            more = True
+            break
+        if seen >= start:
+            page.append(entry.as_dict())
+        seen += 1
     next_offset = int(offset) + len(page)
-    return page, next_offset if next_offset < len(rows) else None
+    return page, next_offset if more else None
 
 
 def dat_catalog_game(
@@ -229,14 +448,8 @@ def dat_catalog_game(
 ) -> dict | None:
     if not isinstance(key, str) or not _VALID_KEY.fullmatch(key):
         return None
-    return next(
-        (
-            entry.as_dict()
-            for entry in _selected_entries(dats, preferred_regions, policy)
-            if entry.key == key
-        ),
-        None,
-    )
+    entry = _catalog_view(dats, preferred_regions, policy).entry(key)
+    return entry.as_dict() if entry is not None else None
 
 
 def catalog_policy(settings: dict) -> Policy:

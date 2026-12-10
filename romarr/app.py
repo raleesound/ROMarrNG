@@ -110,6 +110,7 @@ from .catalog_store import CatalogStore
 from .game_assets import bundle_range, directory_asset, stream_directory
 from .dat_catalog import (
     catalog_policy, dat_catalog_game, dat_catalog_page, dat_catalog_platforms,
+    warm_dat_catalog, begin_dat_load,
 )
 from . import conversion_api, lan_discovery, manual_upload
 from . import linked_search
@@ -5990,6 +5991,33 @@ class ROMarr:
             pass  # a read-only config only costs the next start its speed
         return record
 
+    def _warm_dat_catalog(self) -> None:
+        """Build the DAT catalog in the background after a reload.
+
+        Planning a full No-Intro/Redump set takes seconds. The catalog keeps
+        what it builds until the next reload, so paying for it here means the
+        first catalog search after a reload does not.
+        """
+        if not self.dats.dats:
+            return
+        dats = list(self.dats.dats)
+        regions = self.store.settings.get("preferred_regions")
+        if not isinstance(regions, list):
+            regions = None
+        policy = catalog_policy(self.store.settings)
+        # Numbered here, in reload order, not in the thread: a slow warm-up of
+        # an earlier load must not replace the catalog of a later one, even
+        # when a request built that catalog before any warm-up ran.
+        generation = begin_dat_load()
+
+        def warm() -> None:
+            try:
+                warm_dat_catalog(dats, regions, policy, generation=generation)
+            except Exception:  # noqa: BLE001 -- a request builds it instead
+                log.exception("DAT catalog warm-up failed")
+
+        threading.Thread(target=warm, name="dat-catalog-warm", daemon=True).start()
+
     def reload_dats(self, directory: str = "") -> dict:
         with self._dat_reload_lock:
             return self._reload_dats(directory)
@@ -6096,6 +6124,7 @@ class ROMarr:
         self.store.settings["dat_path"] = str(directory)
         self.dats = index
         log.info("loaded %d DAT(s) from %s", len(index.dats), root)
+        self._warm_dat_catalog()
 
         # Also initialize TitleDB for Switch validation
         self.reload_titled()
