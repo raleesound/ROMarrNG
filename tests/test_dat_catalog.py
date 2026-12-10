@@ -375,11 +375,21 @@ def test_search_ranks_an_exact_title_above_every_other_match():
     assert _titles(rows)[0] == ("Halo", "snes")
 
 
-def test_search_ranks_a_title_that_starts_with_the_query_above_later_words():
-    dat = _dat(_SNES, "Classic Series - Mario Kart", "Mario Kart Deluxe")
+def test_search_ranks_a_first_word_and_a_later_word_match_in_one_tier():
+    # Neither position leads: variants decide, then length, both ways round.
+    dat = _released(_SNES, Mario_DX=1, Super_Mario_World=3, Mario_Bros=2,
+                    Dr_Mario=1)
     rows, _ = dat_catalog_page([dat], query="mario")
-    assert _titles(rows) == [
-        ("Mario Kart Deluxe", "snes"), ("Classic Series - Mario Kart", "snes"),
+    assert [title for title, _ in _titles(rows)] == [
+        "Super Mario World", "Mario Bros", "Dr Mario", "Mario DX",
+    ]
+
+
+def test_search_ties_across_first_and_later_words_keep_catalog_order():
+    dat = _dat(_SNES, "Mario Golf", "Dr 2 Mario", "A1 Mario X")
+    rows, _ = dat_catalog_page([dat], query="mario")
+    assert [title for title, _ in _titles(rows)] == [
+        "A1 Mario X", "Dr 2 Mario", "Mario Golf",
     ]
 
 
@@ -397,7 +407,7 @@ def test_search_keeps_plain_substring_matches_last():
     rows, _ = dat_catalog_page([dat], query="halo")
     # Mid-word matches come last, shorter first within them as well.
     assert [title for title, _ in _titles(rows)] == [
-        "Halo", "Halo Wars", "Big Halo", "Shalom", "Ahalon Quest",
+        "Halo", "Big Halo", "Halo Wars", "Shalom", "Ahalon Quest",
     ]
 
 
@@ -422,7 +432,7 @@ def test_variants_never_lift_a_title_out_of_its_tier():
     dat = _released(_SNES, Super_Halo=6, Nachalo=6, Halo_2600=1)
     rows, _ = dat_catalog_page([dat], query="halo")
     assert [title for title, _ in _titles(rows)] == [
-        "Halo 2600", "Super Halo", "Nachalo",
+        "Super Halo", "Halo 2600", "Nachalo",
     ]
 
 
@@ -441,9 +451,9 @@ def test_search_breaks_ties_by_title_length_then_catalog_order():
 def test_search_pages_exactly_across_tier_boundaries():
     titles = (
         ["Halo"]
-        + [f"Halo {n:02d}" for n in range(7)]           # tier 1
-        + [f"Super Halo {n:02d}" for n in range(6)]     # tier 2
-        + [f"Nachalo {n:02d}" for n in range(5)]        # tier 3
+        + [f"Halo {n:02d}" for n in range(7)]           # tier 1, shorter
+        + [f"Super Halo {n:02d}" for n in range(6)]     # tier 1, longer
+        + [f"Nachalo {n:02d}" for n in range(5)]        # tier 2
     )
     dat = _dat(_SNES, *reversed(titles))
     whole, last = dat_catalog_page([dat], query="halo", limit=50)
@@ -491,8 +501,8 @@ def test_search_ignores_a_leading_article_in_the_title_and_the_query():
         for query in ("zelda", "legend of zelda", "The Legend of Zelda",
                       "boy", "a boy and his blob", "a love story")
     }
-    # Without its ", The", "Legend of Zelda" meets "zelda" at a word: tier
-    # 2, below the titles that start with it. A query of the title, with or
+    # Without its ", The", "Legend of Zelda" meets "zelda" at a word: the
+    # same tier as the titles that start with it, so length decides. A query of the title, with or
     # without its article, is an exact match.
     assert by_query["zelda"] == [
         "Zelda II", "Zeldaesque", "Legend of Zelda, The", "Legend of Zelda 2",

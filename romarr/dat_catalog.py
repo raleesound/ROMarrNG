@@ -571,9 +571,11 @@ def _ranked(rows: list[_Row], needle: str, query: str) -> list[_Row]:
     query, or when its normalised title holds `needle`: every row a plain
     substring search finds is still found.
 
-    Relevance is in four tiers: the title is the query; the title starts with
-    it; it starts a word later in the title; it appears anywhere else. Within
-    a tier, titles the popularity seed lists lead, in the order Popular gives
+    Relevance is in three tiers: the title is the query; the query starts a
+    word of the title, the first or a later one; it appears only inside a
+    word. A title that starts with the query gets no lead over one that has it
+    later: series are as often named "Super Mario ..." or "The Legend of
+    Zelda" as "Mario ..." or "Zelda ...". Within a tier, titles the popularity seed lists lead, in the order Popular gives
     them (`_seeded`). The DATs carry no popularity data, so for the rest the
     nearest honest signal leads: how many variants (regions, revisions) the
     DAT lists for the title, more first. Then a shorter title
@@ -586,7 +588,6 @@ def _ranked(rows: list[_Row], needle: str, query: str) -> list[_Row]:
     query, and offset paging over it is exact.
     """
     exact: list[_Row] = []
-    prefix: list[_Row] = []
     word: list[_Row] = []
     inner: list[_Row] = []
     wanted = _match_title(query) or needle
@@ -599,15 +600,13 @@ def _ranked(rows: list[_Row], needle: str, query: str) -> list[_Row]:
             continue
         if title == wanted:
             exact.append(row)
-        elif title.startswith(wanted):
-            prefix.append(row)
-        elif boundary in title:
+        elif title.startswith(wanted) or boundary in title:
             word.append(row)
         else:
             inner.append(row)
-    for tier in (exact, prefix, word, inner):
+    for tier in (exact, word, inner):
         tier.sort(key=_tier_key)
-    return exact + prefix + word + inner
+    return exact + word + inner
 
 
 def dat_catalog_platforms(

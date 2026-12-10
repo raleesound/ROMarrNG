@@ -168,8 +168,8 @@ _MARIOS = ("Mario (USA)",
 
 def test_seeded_titles_lead_their_search_tier(tmp_path, monkeypatch):
     assert _search([_named(_SNES, *_MARIOS)], "mario") == [
-        "Mario", "Mario Party", "Mario Golf", "Mario Bros.", "Mario Kart",
-        "Mario Clash", "Super Mario World", "Dr. Mario"]
+        "Mario", "Super Mario World", "Mario Party", "Mario Golf", "Dr. Mario",
+        "Mario Bros.", "Mario Kart", "Mario Clash"]
     _seed(tmp_path, monkeypatch, {"platforms": {"snes": [
         {"title": "Mario Clash", "rank": 1},
         {"title": "Mario Bros.", "sales": 5},
@@ -179,10 +179,10 @@ def test_seeded_titles_lead_their_search_tier(tmp_path, monkeypatch):
     assert _search([_named(_SNES, *_MARIOS)], "mario") == [
         # The exact title stays first, though only others are seeded.
         "Mario",
-        # Prefix tier: by sales, then rank, then the unseeded order.
-        "Mario Kart", "Mario Bros.", "Mario Clash", "Mario Party", "Mario Golf",
-        # Word tier: the best seller of all does not leave its tier.
-        "Dr. Mario", "Super Mario World"]
+        # One tier for a first or later word: by sales, so the later-word
+        # best seller leads, then rank, then the unseeded order.
+        "Dr. Mario", "Mario Kart", "Mario Bros.", "Mario Clash",
+        "Super Mario World", "Mario Party", "Mario Golf"]
 
 
 def test_a_seeded_substring_match_stays_behind_the_better_tiers(tmp_path, monkeypatch):
@@ -209,7 +209,7 @@ def test_equal_seed_places_keep_the_search_order(tmp_path, monkeypatch):
     # Prototypes count as variants in search, not in Popular: search keeps its own.
     dat = _named(_SNES, *_MARIOS, "Mario Clash (USA) (Proto 1)", "Mario Clash (USA) (Proto 2)")
     assert _search([dat], "mario")[1:5] == [
-        "Mario Clash", "Mario Golf", "Mario Bros.", "Mario Party"]
+        "Mario Clash", "Mario Golf", "Mario Bros.", "Super Mario World"]
 
 
 def test_seeded_search_paging_is_exact(tmp_path, monkeypatch):
